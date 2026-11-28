@@ -1,4 +1,4 @@
-# eff56f8f0f 2026-11-27 20:16 276/306 90.2%
+# b6a4850c28 2026-11-28 18:07 276/306 90.2%
 ok   samples/acceleration/gpu_arrays.wap
 ok   samples/acceleration/gpu_f16.wap
 ok   samples/acceleration/gpu_map.wap
