@@ -354,7 +354,7 @@ def wap_nodes_history(folder):
 
 
 def wap_road():
-    """wap's snapshots: the newest census (parsed from main's WAP_CENSUS_FILE), hello by wap and its
+    """wap's snapshots and whether main holds no census: the newest census (parsed from main's WAP_CENSUS_FILE), hello by wap and its
     nodes per layer measured here when wap/ changed since their last snapshot, and the summary of each run of all wap's tests."""
     snapshots, tree = read_snapshots(WAP_SNAPSHOTS), wap_tree()
     census = wap_census()
@@ -374,7 +374,7 @@ def wap_road():
         if snapshot and not any(s["kind"] == snapshot["kind"] and s["time"] == snapshot["time"] for s in snapshots):
             snapshots.append(snapshot)
             append_snapshot(WAP_SNAPSHOTS, snapshot)
-    return snapshots
+    return snapshots, census is None
 
 
 def wap_tests_run():
