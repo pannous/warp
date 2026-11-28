@@ -9,10 +9,9 @@ landing's compiler builds, read from the build records in the store (STORE). All
 (scripts/integrate/nightly.sh) calls it; a Claude session (the Integrator after a landing) republishes the page to its
 artifact URL, https://claude.ai/code/artifact/b988ec61-123d-4e97-833b-0dd2342cac4c.
 """
-import collections, concurrent.futures, datetime, glob, json, os, re, shutil, subprocess, sys
+import collections, datetime, glob, json, os, re, shutil, subprocess, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CENSUS_JOB = "--census" in sys.argv  # the detached census job the hourly run starts, which writes no page
 ARGUMENTS = [a for a in sys.argv[1:] if not a.startswith("--")]
 SINCE = ARGUMENTS[0] if ARGUMENTS else "2026-10-29"
 OUT = ARGUMENTS[1] if len(ARGUMENTS) > 1 else os.path.join(REPO, "data/vitals/vitals.html")
@@ -75,7 +74,7 @@ WAP_LINE_LIMIT = 300  # a wap file past it is split (wap's long-file guardrail)
 # code lines and its comment or blank lines, so a growth of comments shows apart (user 2026-11-21)
 WAP_COMMENT_STARTS = (b"#", b"//")
 WAP_SIZE = "scripts/wap-size.warp"  # wap's own measure: each file's nodes, Meta excluded
-WAP_SNAPSHOTS = os.path.join(REPO, "data/vitals/wap.jsonl")  # a line per kind: "census" (by the detached job), "hello" and "size" (when wap/ changed), "tests"
+WAP_SNAPSHOTS = os.path.join(REPO, "data/vitals/wap.jsonl")  # a line per kind: "census" (from the cloud suite's WAP_CENSUS_FILE), "hello" and "size" (when wap/ changed), "tests"
 # wap's own repository (pannous/wap) since it left warp at WAP_CUT, warp's last commit holding wap/: wap's history is
 # warp's up to the cut, the checkout's after it
 WAP_CHECKOUT = "/Users/me/dev/angles/wap"
@@ -83,16 +82,13 @@ WAP_CUT = "ffcad762e0"
 # wap's tip, extracted whole to run it: one folder per job, by its real path, as a module's WASI follows no link (data/
 # is one, to a scratch volume)
 WAP_TREE = os.path.join(os.path.realpath(os.path.join(REPO, "data")), "vitals/wap-tree-%s")
-WAP_CENSUS = "scripts/wap-census.warp"  # run on each wap/*.wap file
+WAP_CENSUS_FILE = "test/census.txt"  # the cloud suite's census on wap's main: census.out (scripts/wap-census.warp's lines), then a `ratchet:` line and the ratchet's output
+RATCHET_MARK = "ratchet:"
 # what measures wap: the native wap (WAP_NATIVE) running the tip's measures, which use the tip's own compiler parts, so
 # vitals needs no warp for wap; each snapshot says which ran it: old warp ran wap's source before 2026-11-20, then wap1
 # (the tip compiled by wap's seed, run by warp) until 2026-11-22
 WAP_MEASURED_BY = "native wap"
-WAP_CENSUS_PID = os.path.join(REPO, "data/vitals/wap-census.pid")
-WAP_CENSUS_LOG = os.path.join(REPO, "data/vitals/wap-census.log")
-WAP_CENSUS_JOBS = 1  # census runs at once, each in a machine-wide job slot (scripts/job-slot.sh, niced): ~25 s each
-JOB_SLOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job-slot.sh")
-WAP_CENSUS_FILE_SECONDS = 600  # one file's census; a file past it counts as none and says so
+CENSUS_MEASURED_BY = "cloud suite"
 WAP_BLOCKERS = 8  # most frequent refusals kept per census
 WAP_HELLO_SOURCE = 'print "Hello"\n'
 # hello by the native wap as people run it (the install beside the binary, no warp in between): its first run after a
@@ -187,8 +183,8 @@ def commit_date(revision, repository=REPO):
 
 
 # wap/'s tree at wap's tip: a census or hello is due when it changed
-def wap_tree():
-    return git("rev-parse", f"{WAP_TIP}:wap", repository=WAP_CHECKOUT).strip()[:12]
+def wap_tree(revision=WAP_TIP):
+    return git("rev-parse", f"{revision}:wap", repository=WAP_CHECKOUT).strip()[:12]
 
 
 # each commit of main that changed wap/, oldest first, [repository, sha, date]: warp's up to the cut, then wap's own
@@ -260,68 +256,31 @@ def wap_extracted(kind):
     return folder
 
 
-def wap_census(folder, files):
-    """The census (wap's test/wap/ratchet_census.sh) of each of <files> in <folder>, each in a job slot, WAP_CENSUS_JOBS at a time, summed:
-    statements, lowered, bound, files typed whole and emitted, functions typed, the files that timed out and those without
-    a result, and the WAP_BLOCKERS most frequent refusals [stage, message, count]. The native wap runs the census from the
-    folder, where it reads wap/ and notes/; its first file alone, which compiles the census once for the rest. A census
-    of no file is no measurement: the job ends with the error and records nothing."""
-    def run(file):
-        try:
-            ran = subprocess.run([JOB_SLOT, WAP_NATIVE, WAP_CENSUS, file], capture_output=True, text=True, cwd=folder,
-                                 timeout=WAP_CENSUS_FILE_SECONDS)
-            return ran.stdout + (f"\nexit {ran.returncode}: {ran.stderr.strip()}" if ran.returncode else "")
-        except subprocess.TimeoutExpired:
-            return "timeout\t"
-    with concurrent.futures.ThreadPoolExecutor(WAP_CENSUS_JOBS) as pool:
-        outputs = [run(files[0]), *pool.map(run, files[1:])]
-    sums, blockers, timed_out = collections.Counter(files=len(files)), collections.Counter(), []
-    for file, output in zip(files, outputs):
-        for line in output.splitlines():
-            stage, _, message = line.partition("\t")
-            if stage == "ok" and (match := CENSUS_LINE.search(message)):
-                statements, lowered, bound, _, emitted = match.groups()
-                sums.update(statements=int(statements), lowered=int(lowered), bound=int(bound), emitted=emitted == "yes")
-            elif stage == "total" and (match := CENSUS_TOTAL.search(message)):
-                sums.update(typed=int(match[1]), functions=int(match[4]), functions_typed=int(match[3]))
-            elif stage == "timeout":
-                timed_out.append(file)
-            elif stage in ("read", "declare", "lower", "bind", "type", "emit"):
-                blockers[stage, REFUSAL_POSITION.sub("", message)] += 1
-        if "ok\t" not in output and file not in timed_out:
-            sums.update(missing=1)
-            print(f"vitals: wap census of {file} gave no result: {output.strip()[-200:]}", file=sys.stderr)
-    if sums["missing"] + len(timed_out) == len(files):
-        sys.exit(f"vitals: the census measured none of the {len(files)} files, so it records nothing")
-    return {**sums, "by": WAP_MEASURED_BY, "timed_out": timed_out, "blockers": [[stage, message, count] for (stage, message), count in blockers.most_common(WAP_BLOCKERS)]}
-
-
-def census_job_running():
-    try:
-        with open(WAP_CENSUS_PID) as pid:
-            os.kill(int(pid.read()), 0)
-        return True
-    except (OSError, ValueError):
-        return False
-
-
-def wap_census_job():
-    """`vitals.py --census`, started detached by the hourly run: the census of main's tip, its snapshot appended when it ends;
-    then the nodes of the commits not measured yet"""
-    try:
-        folder = wap_extracted("census")
-        files = sorted(f for f in git("ls-tree", "-r", "--name-only", WAP_TIP, "wap", repository=WAP_CHECKOUT).splitlines() if f.endswith(".wap"))
-        census = wap_census(folder, files)
-        append_snapshot(WAP_SNAPSHOTS, {"kind": "census", "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-                                         "commit": WAP_TIP[:10], "tree": wap_tree(), **census})
-        wap_nodes_history(folder)
-    finally:
-        os.remove(WAP_CENSUS_PID)
-
-
-def census_due(censuses, tree):
-    """whether to start the census job: wap/ changed since the newest census and none runs (a census takes ~1 min)"""
-    return not (censuses and censuses[-1]["tree"] == tree or census_job_running())
+def wap_census():
+    """The newest census, parsed from main's WAP_CENSUS_FILE (the cloud suite's, committed beside the test results): the
+    lines before the ratchet's, summed as the census prints them: statements, lowered, bound, files typed whole and
+    emitted, functions typed, and the WAP_BLOCKERS most frequent refusals [stage, message, count]; at the commit that
+    last wrote the file. None, said, when main holds none or it holds no total line."""
+    commit = git("log", "-1", "--format=%h", "--abbrev=10", WAP_TIP, "--", WAP_CENSUS_FILE, repository=WAP_CHECKOUT).strip()
+    lines = git("show", f"{WAP_TIP}:{WAP_CENSUS_FILE}", repository=WAP_CHECKOUT).splitlines() if commit else []
+    sums, blockers = collections.Counter(missing=0), collections.Counter()
+    for line in lines:
+        if line.startswith(RATCHET_MARK):
+            break
+        stage, _, message = line.partition("\t")
+        if stage == "ok" and (match := CENSUS_LINE.search(message)):
+            statements, lowered, bound, _, emitted = match.groups()
+            sums.update(statements=int(statements), lowered=int(lowered), bound=int(bound), emitted=emitted == "yes")
+        elif stage == "total" and (match := CENSUS_TOTAL.search(message)):
+            sums.update(typed=int(match[1]), files=int(match[2]), functions_typed=int(match[3]), functions=int(match[4]))
+        elif stage in ("read", "declare", "lower", "bind", "type", "emit"):
+            blockers[stage, REFUSAL_POSITION.sub("", message)] += 1
+    if not sums["files"]:
+        print(f"vitals: wap's main holds no census with a total line in {WAP_CENSUS_FILE} (the cloud suite commits it after the tests): "
+              "the road to self-build keeps its last census", file=sys.stderr)
+        return None
+    return {"kind": "census", "time": commit_date(commit, WAP_CHECKOUT), "commit": commit, "tree": wap_tree(commit), **sums, "by": CENSUS_MEASURED_BY,
+            "timed_out": [], "blockers": [[stage, message, count] for (stage, message), count in blockers.most_common(WAP_BLOCKERS)]}
 
 
 def wap_costs(folder):
@@ -395,15 +354,13 @@ def wap_nodes_history(folder):
 
 
 def wap_road():
-    """wap's snapshots: the newest census (taken by the detached census job, started here when due), hello by wap and its
+    """wap's snapshots: the newest census (parsed from main's WAP_CENSUS_FILE), hello by wap and its
     nodes per layer measured here when wap/ changed since their last snapshot, and the summary of each run of all wap's tests."""
     snapshots, tree = read_snapshots(WAP_SNAPSHOTS), wap_tree()
-    if census_due([s for s in snapshots if s["kind"] == "census"], tree):
-        with open(WAP_CENSUS_LOG, "w") as log:
-            job = subprocess.Popen(["nice", "-n", "19", sys.executable, os.path.abspath(__file__), "--census"], stdout=log,
-                                   stderr=subprocess.STDOUT, start_new_session=True)
-        with open(WAP_CENSUS_PID, "w") as pid:
-            pid.write(str(job.pid))
+    census = wap_census()
+    if census and not any(s["kind"] == "census" and s["commit"] == census["commit"] for s in snapshots):
+        snapshots.append(census)
+        append_snapshot(WAP_SNAPSHOTS, census)
     measures = {"hello": wap_costs, "size": wap_nodes}  # each measured in one extracted tip when wap/ changed
     due = [kind for kind in measures if not any(s["kind"] == kind and s.get("tree") == tree for s in snapshots)]
     folder = due and wap_extracted("hello")
@@ -411,6 +368,8 @@ def wap_road():
         if measured := measures[kind](folder):
             snapshots.append({"kind": kind, "time": commit_date(WAP_TIP, WAP_CHECKOUT), "commit": WAP_TIP[:10], "tree": tree, **measured})
             append_snapshot(WAP_SNAPSHOTS, snapshots[-1])
+    if folder:
+        wap_nodes_history(folder)
     for snapshot in (wap_tests_run(), wap_coverage()):
         if snapshot and not any(s["kind"] == snapshot["kind"] and s["time"] == snapshot["time"] for s in snapshots):
             snapshots.append(snapshot)
@@ -448,13 +407,9 @@ def wap_recent():
 
 def wap_track():
     sizes, over = wap_sizes()
+    snapshots, census_missing = wap_road()
     return {"sizes": sizes, "over": over, "limit": WAP_LINE_LIMIT, "stages": wap_folders(sizes, 3), "layers": wap_folders(sizes, 6, sum),
-            "snapshots": wap_road(), "recent": wap_recent(), "cards": WAP_CARDS, "own_commits": git("log", "--format=%h", "--abbrev=10", WAP_TIP, repository=WAP_CHECKOUT).split()}
-
-
-if CENSUS_JOB:
-    wap_census_job()
-    sys.exit()
+            "snapshots": snapshots, "census_missing": census_missing, "recent": wap_recent(), "cards": WAP_CARDS, "own_commits": git("log", "--format=%h", "--abbrev=10", WAP_TIP, repository=WAP_CHECKOUT).split()}
 
 
 def group_sums(counter):
