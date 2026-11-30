@@ -55,7 +55,7 @@ Your queue is the merges new on main (see above); the card named in the merge me
    - **improve**: how the change generalizes or reads better: the general rule instead of the special case, the
      existing mechanism to reuse, a duplicate to merge, names, simplifications. The worker makes it its next commit
      and sends that tip through the gate as usual; the current tip lands meanwhile. Bigger ones become cards.
-   - **veto**: `todo move <card> Now` + `todo note <card> "veto: what and why"`, and one message to the Integrator
+   - **veto**: `todo move <card> "In progress"` + `todo note <card> "veto: what and why"`, and one message to the Integrator
      too: something unsound that is expensive to fix after landing: a
      silently wrong result, a special case for one test, a broken user decision, a new footgun, a test weakened
      to pass. Say what and why in two lines; the Integrator leaves the card out of the push and the worker fixes

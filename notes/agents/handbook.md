@@ -81,14 +81,14 @@ differ and holds every rule; this file holds only the procedures behind them.
   secondary limit): `todo list [--json] [column]` is served from a 60 s machine-wide snapshot.
 
 ## Cards
-- `todo take <card> <session>` assigns the user on GitHub, names you in the field Agent and moves the card to Now.
+- `todo take <card> <session>` assigns the user on GitHub, names you in the field Agent and moves the card to In progress.
   Before taking, check nobody has a branch or worktree for it (`git branch -r --list '*<key>*'`, `ls
-  /Volumes/Worktrees/`). A topic's cards together: `todo list Next --by-topic`, `todo take --topic <topic> [-n 3]`.
+  /Volumes/Worktrees/`). A topic's cards together: `todo list Todo --by-topic`, `todo take --topic <topic> [-n 3]`.
 - A roadmap is a plan note `notes/<goal>.md` (first line under the title: `Roadmap card: <topic-key>`), its topic card
-  (body links the note; column Roadmaps, or Now while driven; `todo done` once every sub-card is Done) and sub-cards
+  (body links the note; column Roadmaps, or In progress while driven; `todo done` once every sub-card is Done) and sub-cards
   (`todo add … --topic <key>`, `todo sub <key> <card>…`). Status lives on the board, not the note; leftovers become new
   sub-cards; a new plan note gets its topic card in the same commit. A recurring chore: `todo repeat <card> <days>`.
-- A Soon/Later card that is clearly dead (fixed on main, duplicate, a bug of the old Rust compiler) is archived with a
+- A Backlog/Later card that is clearly dead (fixed on main, duplicate, a bug of the old Rust compiler) is archived with a
   one-line note; unsure → warp-interviewer.
 - Every card has a meaningful key: rename a poor one at once (`todo key <card> <short-name>`) and use it in branch
   names and messages. Board mechanics: `todo --help`.
