@@ -6,7 +6,7 @@
 # succession share one run. A refused push never reaches main and starts nothing.
 ARRIVAL_POLLS=36   # every 5 s: three minutes for the push to finish
 POLL_SECONDS=5
-LOG=$HOME/Library/Logs/warp/after-push.log
+LOG=/Users/me/dev/angles/warp/data/logs/after-push.log
 # the main checkout: a worker's worktree may be gone a moment after its push
 MAIN_CHECKOUT=$(cd "$(dirname "$0")/../.." && pwd)
 AFTER_PUSH=$MAIN_CHECKOUT/scripts/integrate/after-push.sh

@@ -69,5 +69,5 @@ Your queue is the merges new on main (see above); the card named in the merge me
   line at most.
 
 ## Rhythm
-Be fast: a review normally ends before the gate does (minutes). Keep a short log in ~/Library/Logs/warp/reviews/<date>.md (branch,
+Be fast: a review normally ends before the gate does (minutes). Keep a short log in /Users/me/dev/angles/warp/data/logs/reviews/<date>.md (branch,
 verdict, one line). Idle when main holds no merge you haven't read. Swap to a fresh session when your context fills, as workers do.

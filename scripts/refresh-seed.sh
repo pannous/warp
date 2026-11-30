@@ -34,7 +34,7 @@ tree_options=(--lib "$tree/lib" --no-hints)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/refresh-seed.XXXXXX") || exit 2
 trap 'rm -rf "$scratch"' EXIT
 # a failed stage's log outlives the scratch folder, which the exit removes: kept_log <log> is the kept copy's path
-KEPT_LOGS=$HOME/Library/Logs/warp/refresh-seed
+KEPT_LOGS=/Users/me/dev/angles/warp/data/logs/refresh-seed
 kept_log() {
 	local kept=$KEPT_LOGS/$(date +%Y-%m-%d-%H%M)-$(basename "$1")
 	mkdir -p "$KEPT_LOGS" && cp "$1" "$kept" && echo "$kept"

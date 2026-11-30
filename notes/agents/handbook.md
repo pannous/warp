@@ -50,7 +50,7 @@ differ and holds every rule; this file holds only the procedures behind them.
 - Long commands: note the job's PID in your handover; a job you abandon gets killed by PID. After every test, probe
   or build, kill your own leftover processes by PID; check with `ps -o pid,etime,command -U $USER | grep <your
   worktree>` before reporting. The safety net, not a substitute: cron's ~/dev/bin/reap-orphans (every 15 min, log
-  ~/Library/Logs/warp/cron/reap-orphans.log) kills orphaned warp binaries and xargs sweeps after 30 min and a test
+  /Users/me/dev/angles/warp/data/logs/cron/reap-orphans.log) kills orphaned warp binaries and xargs sweeps after 30 min and a test
   binary's children after WARP_TEST_TIME_LIMIT (600 s).
 - Test upgrades and test edits a user decision implies need the Interviewer's approval only, not a new question.
 - Tests assert what a program computes (`is! '6*7' 42`) or prints; exit codes only when the feature is about them

@@ -259,7 +259,7 @@ before asking a question). After a context swap, this file and your role file be
 - Commit and push your branch's progress all the time, notes, handovers and WIP included: a box or session can
   disappear. Before and after a task `git status` shows a clean tree, up to date with origin/main.
 - Output (logs, dumps, builds, scratch) goes in your own worktree's data/ and goes with it; never into the main
-  checkout's data/. Logs that must outlive your session: ~/Library/Logs/warp/<role or card>/.
+  checkout's data/. Logs that must outlive your session: /Users/me/dev/angles/warp/data/logs/<role or card>/.
 - The user's uncommitted edits are integrated at once by whoever meets them: complete, run, commit as "(user)", push.
 - Absolute paths and `git -C <worktree>`; in zsh `${var}:path`. Files named `*_local*` are globally git-ignored.
 

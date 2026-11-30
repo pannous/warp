@@ -12,7 +12,7 @@ A self build takes 5-11 minutes and has been killed for lack of memory on the bo
   refresh published as a GitHub pre-release seed-<date>-<sha8> by scripts/refresh-seed.sh) compiles core/compiler.warp.
   A cron job refreshes it from main every third day at 05:47 (days 1, 4, 7 … of the month), so the compiler may use newer
   features; each new seed comes with a minor release: on success an urgent card asks the Supervisor to
-  cut it on that commit (log ~/Library/Logs/warp/cron/refresh-seed.log, a failure becomes an urgent card).
+  cut it on that commit (log /Users/me/dev/angles/warp/data/logs/cron/refresh-seed.log, a failure becomes an urgent card).
   warp-self.wasm (`warp self`) is no build of its own: `warp rebuild self` lets warp.wasm compile compiler.warp again
   and copies warp.wasm to warp-self.wasm when it does ("If the compiler can compile itself once more,
   we don't need the fixed point"; whether the output is byte-identical is only said); otherwise warp-self.wasm stays as

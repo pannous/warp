@@ -24,7 +24,7 @@ skipped the question is refused and goes to warp-interviewer; there is no FYI pa
 
 ## Watching main
 - Every push to main starts `scripts/integrate/after-push.sh` by itself: the pre-push hook (scripts/integrate/on-push.sh)
-  runs it once the pushed commit is on main (log ~/Library/Logs/warp/after-push.log; no cron): main and the compilers
+  runs it once the pushed commit is on main (log /Users/me/dev/angles/warp/data/logs/after-push.log; no cron): main and the compilers
   beside ~/dev/bin/warp stay in step. In /Volumes/Worktrees/integrate2 at main's tip it takes the compilers of
   its lib (`scripts/rebuild.sh both`: the pusher's smoke build of the same inputs is reused from the store), checks
   hello, moves warp.wasm and warp-self.wasm (only when promoted from the same inputs) beside the binary and pulls the

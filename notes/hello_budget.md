@@ -2,7 +2,7 @@
 
 `print "Hello"` retires ~1.58 G instructions in 0.15 s (macOS `/usr/bin/time -l`, 75 MB footprint); `/bin/echo` retires
 ~9 M. Phases below: instructions from `/usr/bin/time -l` on whole runs, shares inside the compile from
-warp-test-loop's sampled profiles of 15 one-liners (~1200 samples, ~/Library/Logs/warp/warp-test-loop/prof/,
+warp-test-loop's sampled profiles of 15 one-liners (~1200 samples, /Users/me/dev/angles/warp/data/logs/warp-test-loop/prof/,
 card compile-setup-overhead), wall marks from `--times` (which overstate setup: they are wall spans).
 
 | phase | costs | minimal need | over 10x? | card |
