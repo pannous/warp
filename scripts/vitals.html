@@ -451,7 +451,8 @@ function columnLines(snapshots, columns, container) {
     element("polyline", { points: points.map(p => `${p[0]},${p[1]}`).join(" "), fill: "none", stroke: `var(${color})`, "stroke-width": 2, "stroke-linejoin": "round" }, svg);
     points.forEach(p => element("title", {}, element("circle", { cx: p[0], cy: p[1], r: 3, fill: "transparent" }, svg)).textContent = `${label} · ${p[3].replace("T", " ")} · ${p[2]}`);
     const last = points[points.length - 1];
-    element("text", { x: WIDTH - right + 6, y: last[1] + 4, fill: `var(${color})` }, svg).textContent = `${label} ${format(last[2])}`;
+    // inline style, since .chart text's fill would beat a fill attribute
+    element("text", { x: WIDTH - right + 6, y: last[1] + 4, style: `fill: var(${color})` }, svg).textContent = `${label} ${format(last[2])}`;
   });
 }
 
