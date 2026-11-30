@@ -81,7 +81,8 @@ differ and holds every rule; this file holds only the procedures behind them.
   secondary limit): `todo list [--json] [column]` is served from a 60 s machine-wide snapshot.
 
 ## Cards
-- `todo take <card> <session>` assigns the user on GitHub, names you in the field Agent and moves the card to In progress.
+- `todo take <card> <session>` assigns the user on GitHub, names you in the field Agent and moves the card to In progress. Your session keeps its name; a fresh
+  worker's first card takes `--rename`, which renames the session after the card.
   Before taking, check nobody has a branch or worktree for it (`git branch -r --list '*<key>*'`, `ls
   /Volumes/Worktrees/`). A topic's cards together: `todo list Todo --by-topic`, `todo take --topic <topic> [-n 3]`.
 - A handoff (`todo note <card> "land: <branch> <tip>"`) moves the card to In review, the integrator's queue; In progress means only
