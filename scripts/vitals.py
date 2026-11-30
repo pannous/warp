@@ -721,6 +721,11 @@ def board_news(cards, board_card):
             "new": news(newest([c for c in known if c["column"] != "Done"], created), created)}
 
 
+def board_columns():
+    """the board's columns in order and their old names (aliases), as the todo tool names them: its one source"""
+    return json.loads(subprocess.run(["todo", "columns", "--json"], capture_output=True, text=True, check=True).stdout)
+
+
 def card_counts(snapshots_path=CARD_SNAPSHOTS, repository=REPO, board_card=BOARD_CARD):
     """A board's cards per column, one snapshot an hour kept in snapshots_path (todo list costs GraphQL quota); the
     board is the one of repository's todo setup."""
@@ -797,7 +802,7 @@ def hello_track():
 WAP_CARDS = card_counts(WAP_CARD_SNAPSHOTS, WAP_CHECKOUT, WAP_BOARD_CARD)
 landed = {line.split()[0]: line.split()[1][:16].replace("T", " ") for line in
           git("log", "--format=%H %ad", "--date=iso-strict", "--since=" + SINCE, TIP).splitlines()}
-data = {"cards": card_counts(), "hello": hello_track(), "wap": wap_track(), "pace": hourly_pace(), "wap_pace": hourly_pace(pushes_since(WAP_GITHUB_REPO, WAP_SINCE), wap_commits_brought), "builds": [[name, record, build_history(record, by_seed, landed)] for name, record, by_seed in BUILDS], "build_times": build_times(landed), "tiers": [[name, path, tier_history(path), latest_flips(path)] for name, path in TIERS], "groups": [name for name, _ in CORE_GROUPS] + [EXTENSIONS], "base": base[:10], "rows": rows,
+data = {"board_columns": board_columns(), "cards": card_counts(), "hello": hello_track(), "wap": wap_track(), "pace": hourly_pace(), "wap_pace": hourly_pace(pushes_since(WAP_GITHUB_REPO, WAP_SINCE), wap_commits_brought), "builds": [[name, record, build_history(record, by_seed, landed)] for name, record, by_seed in BUILDS], "build_times": build_times(landed), "tiers": [[name, path, tier_history(path), latest_flips(path)] for name, path in TIERS], "groups": [name for name, _ in CORE_GROUPS] + [EXTENSIONS], "base": base[:10], "rows": rows,
         "tip": git("log", "-1", "--format=%h%x09%s%x09%ad", "--date=format:%Y-%m-%d %H:%M", TIP).strip().split("\t"),
         "generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
