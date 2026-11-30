@@ -84,6 +84,8 @@ differ and holds every rule; this file holds only the procedures behind them.
 - `todo take <card> <session>` assigns the user on GitHub, names you in the field Agent and moves the card to In progress.
   Before taking, check nobody has a branch or worktree for it (`git branch -r --list '*<key>*'`, `ls
   /Volumes/Worktrees/`). A topic's cards together: `todo list Todo --by-topic`, `todo take --topic <topic> [-n 3]`.
+- A handoff (`todo note <card> "land: <branch> <tip>"`) moves the card to In review, the integrator's queue; In progress means only
+  "being worked on". A refused landing goes back to In progress with the reason as a note.
 - A roadmap is a plan note `notes/<goal>.md` (first line under the title: `Roadmap card: <topic-key>`), its topic card
   (body links the note; column Roadmaps, or In progress while driven; `todo done` once every sub-card is Done) and sub-cards
   (`todo add … --topic <key>`, `todo sub <key> <card>…`). Status lives on the board, not the note; leftovers become new
