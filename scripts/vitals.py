@@ -24,6 +24,7 @@ WAP_PAGE = [  # what the wap page says instead, applied to the filled template
     ("How many tests pass in each lane, and how heavy the compiler is, rebuilt from git history.", "wap's size, self-build, tests and speed."),
     ("</style>", ".page > *:not(header):not(#wap-section) { display: none; }\n</style>"),
 ]
+SNAPSHOT_EVERY = datetime.timedelta(minutes=25)  # a board snapshot each vitals round (every 30 min, user 2026-11-30)
 CODE_SUFFIXES = (".warp", ".c", ".h", ".js", ".sh", ".py")
 CORE_GROUPS = [("parsing", ["core/parsing"]), ("passes", ["core/passes"]),
                ("analysis", ["core/analysis", "core/commands", "core/(top)"]), ("emitter", ["core/emitter"]),
@@ -727,11 +728,11 @@ def board_columns():
 
 
 def card_counts(snapshots_path=CARD_SNAPSHOTS, repository=REPO, board_card=BOARD_CARD):
-    """A board's cards per column, one snapshot an hour kept in snapshots_path (todo list costs GraphQL quota); the
-    board is the one of repository's todo setup."""
+    """A board's cards per column, one snapshot per SNAPSHOT_EVERY kept in snapshots_path (todo list costs GraphQL
+    quota); the board is the one of repository's todo setup."""
     snapshots = read_snapshots(snapshots_path)
     now = datetime.datetime.now()
-    if not snapshots or now - datetime.datetime.fromisoformat(snapshots[-1]["time"]) > datetime.timedelta(hours=1):
+    if not snapshots or now - datetime.datetime.fromisoformat(snapshots[-1]["time"]) > SNAPSHOT_EVERY:
         listing = subprocess.run(["todo", "list", "--json"], capture_output=True, text=True, cwd=repository)
         if listing.returncode == 0:
             cards = json.loads(listing.stdout)
