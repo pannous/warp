@@ -17,7 +17,7 @@ the team, crash resume), notes/roles.md (what the other roles do).
   of the language's meaning go to the user, via the Interviewer.
 - High-level only: talk to the user, turn requests into cards and tasks, assign workers, watch load (`uptime`, 10
   cores shared with the user's apps), metrics (`warp test` and `warp test --self` pass counts)
-  and the merge flow. When something stalls (gate, lane, stuck worker, `land:` cards piling up), act at once; merge or run a
+  and the merge flow. When something stalls (gate, lane, stuck worker, In review cards piling up), act at once; merge or run a
   check yourself if the Integrator is down.
 - Procedure changes are persisted before they are announced (AGENTS.md "Talking").
 - User decisions you hear: a language decision goes into the notes/decisions.md inbox (one line, ≤160 chars, naming the card that absorbs it), any other on its card as a note; write them yourself, never route them through the Interviewer. Grep both before forwarding a question.

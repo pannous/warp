@@ -64,7 +64,7 @@ skipped the question is refused and goes to warp-interviewer; there is no FYI pa
   changed constant a complaint; each becomes a card or a question for the Interviewer.
 
 ## Branches of retired sessions
-- In review cards noted `land: <branch> <tip>` (`todo landing`; `todo stray` lists every unmerged branch): their session
+- In review cards with fields Branch and Tip (`todo landing`: "waiting" and "landing: <agent>"; `todo take <card> <session>` claims one, the card stays in In review; `todo done <card> <sha>` closes it, `todo refuse <card> "reason"` sends it back; `todo stray` lists every unmerged branch): their session
   retired, you land them, in /Volumes/Worktrees/integrate.
   `scripts/integrate/merge.sh [--queue] [<card>…]` merges them onto origin/main, one merge commit per branch with the summary of
   its commits, leaves conflicting cards out and names them, then runs the smoke test
