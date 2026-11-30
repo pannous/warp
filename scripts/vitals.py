@@ -20,7 +20,7 @@ WAP_OUT = os.path.join(os.path.dirname(OUT), "wap-vitals.html")  # the same page
 WAP_PAGE = [  # what the wap page says instead, applied to the filled template
     ("<title>Warp Vitals</title>", "<title>wap Vitals</title>"),
     ("<h1>Warp vitals</h1>", "<h1>wap vitals</h1>"),
-    ("warp compiler · since self-hosting", "wap, the new compiler · its road to self-build"),
+    ("warp compiler · since self-hosting", "its road to self-build"),
     ("How many tests pass in each lane, and how heavy the compiler is, rebuilt from git history.", "wap's size, self-build, tests and speed."),
     ("</style>", ".page > *:not(header):not(#wap-section) { display: none; }\n</style>"),
 ]
