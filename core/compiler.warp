@@ -352,7 +352,7 @@ MODULE_START = "warp/start"
 # (it links them), all behind the one runtime read once. One refusing to prebuild leaves no file, as a module never
 # prebuilt has none (scripts/lib/modules.sh removes an older build first; an empty one failed every run that preloads
 # the folder): it is said here and in rebuild.sh's summary, and compiled from its source with the
-# programs using it (user OK 11-11, whole-wasm-reads). A refusal of lib/host/ fails the rebuild, naming the module and
+# programs using it. A refusal of lib/host/ fails the rebuild, naming the module and
 # why: the native driver links those itself and no program compiles them (card empty-native-host: native_host linked
 # an older callbacks.wasm, was left empty, and every window, paint and sound run failed while hello passed)
 # Named, only those, the index left as the plan wrote it: scripts/lib/modules.sh builds them so, each when the modules it

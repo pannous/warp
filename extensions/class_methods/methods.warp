@@ -608,7 +608,7 @@ equality_derived(class_name: text, methods: list, operator_table: map) as list :
 }
 # a class giving only one of two methods that may answer for each other, approximately(o) or similar(o), answers both
 # operators by it: `similar(o) := approximately(o)` (test_rough_similarity: a class method serves ≈ and ~); text() and
-# `format as text` are one text form, a list showing its items by it too (user 11-11)
+# `format as text` are one text form, a list showing its items by it too
 stand_in_pairs = [["approximately", "similar"], [showing_method, form_method]]
 # the method that answers for this one, ø for none
 stand_in(word: text?) as text? := {

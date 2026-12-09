@@ -175,7 +175,7 @@ staying_lines(line: text) as text := {
 # one line of the REPL: its module written to wasm_file in the session's folder, its text beside it; its name kept for
 # the next lines once it compiled, when it declares something. A line the compiler refuses runs as a shell line when
 # its first word is a command on PATH, `git status`, `ls -la` (lib/shell.warp shell_line): else the refusal stands
-# (user OK 11-11, card repl-bash-commands)
+#
 repl_step(folder: text, line: text, wasm_file: text) := {
 	kept = lines_kept(folder)
 	for earlier in kept { own_module(earlier, line_text_file(folder, earlier), path_in(folder, earlier + ".wasm")) }

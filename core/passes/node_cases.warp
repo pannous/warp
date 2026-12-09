@@ -138,7 +138,7 @@ spelled_equality(left: Node, op: Node, right: Node, n: Node, declared: map) as N
 
 # the annotations that hold any value, unless the program declares that type itself: Node and its cases (also
 # optional, `Key?`); a type variable `T` of a generic signature,
-# unless the program declares T, `type T = int` (user decision, card declared-alias-generic).
+# unless the program declares T, `type T = int`.
 # A spelled enum's annotation, `op: Op`, whose cases a text stands for, stays for plain_enums.warp, which reads the
 # names it types before it lets them hold any value (card enum-parameter-conversion)
 holds_any(type: Node, declared: map, scope: map) as bool := match type {

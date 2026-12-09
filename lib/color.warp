@@ -59,7 +59,7 @@ channels_made(a: Color, byte: function) as Color := ((alpha_of(a) << 24) + sum([
 // #ff0000, and #ff000080 when not opaque, its alpha last as in CSS (decision color-text-css)
 hex_text(c: Color) as text := "#" + padded_hex((c as int) % 16777216, 6) + (if alpha_of(c) == 255 then "" else padded_hex(alpha_of(c), 2))
 // a color as a hex number, argb_hex(red) 0xffff0000 with its alpha first as a color holds it, rgba_hex(red) 0xff0000ff
-// with its alpha last as CSS writes it; from_argb_hex and from_rgba_hex read them back (user 11-11)
+// with its alpha last as CSS writes it; from_argb_hex and from_rgba_hex read them back
 argb_hex(c: Color) as hex := (c as int) as hex
 rgba_hex(c: Color) as hex := (((c as int) % 16777216) * 256 + alpha_of(c)) as hex
 from_argb_hex(h: int) as Color := h as Color

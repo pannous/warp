@@ -15,7 +15,7 @@ converts_to_float(n: Node) as bool := is_class_instance(n) and not is_null(insta
 # an instance as the number its float() gives, any other value itself: a subtype of int, `red % 256`, computes as the
 # int it is, not a float (decision subtype-less-than)
 number_held(n: Node) as Node := if converts_to_float(n) then instance_float(n) else n
-# a number's subtype's instance as its number, `hex(123) == 123`, a Quantity's `5 m == 5` never (user 11-11)
+# a number's subtype's instance as its number, `hex(123) == 123`, a Quantity's `5 m == 5` never
 is_number_subtype(n: Node) as bool := is_class_instance(n) and instance_place(n, subtype_field()) > 0
 subtype_number(n: Node) as Node := if is_number_subtype(n) then number_held(n) else n
 # a boxed int (kind code 1), exact rational or float as a float

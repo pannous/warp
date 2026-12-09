@@ -280,7 +280,7 @@ from_base(t: text, base: int) := { if base < 2 or base > 36 { raise "from_base: 
 radix_text(n: int, base: int, prefix: text) := (if n < 0 then "-" else "") + prefix + to_base(abs(n), base)
 hex_text(n: int) := radix_text(n, 16, "0x")
 // a number shown in hex: hex(123), `123 as hex` and `[1, 256].map hex` show 0x7b, 0x1, 0x100, read back as the literals
-// they show; arithmetic on one gives a plain int (user 11-11)
+// they show; arithmetic on one gives a plain int
 type hex < int
 format hex h as text := hex_text(h)
 binary_text(n: int) := radix_text(n, 2, "0b")

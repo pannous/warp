@@ -1,5 +1,5 @@
 # `interpret x` of data or a block written in the program sees the names where it is written, as a closure does; eval of a
-# text sees only what its `with:` names (user 11-13 via warp-interviewer, cluster runtime-eval-scope). Each call
+# text sees only what its `with:` names. Each call
 # `interpret(x)` passes the variables the program's data reads that it can see, interpret(x, with: {a: a}), which
 # lib/interpret.warp binds as eval's `with:` does; before arity_overloads names the variant the call takes
 

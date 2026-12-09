@@ -99,7 +99,7 @@ void* c_function(char* name) { return native_function(PROCESS, name); }
 // The C calls of a module the driver runs (core/native/driver.warp c_called), as the Rust stub makes them (c_calls.rs)
 // where a library lies by the name a program imports it under (`sqlite3`); libc's and libm's are the process's
 // libraries beside the executable first (libwgpu_native), as libwarp_wasmtime is
-// Fixed short folders per platform (user 2026-11-06 library-search-paths): no scan/sort/computed from.
+// Fixed short folders per platform: no scan/sort/computed from.
 // macOS: homebrew + local + opt/<name>/Frameworks/<Name>.framework/<Name> + the system's frameworks. Linux:
 // /usr/lib(+triple) + local, lib<name>.so / .so.0 / -2.0.so.0 / .so.1 / .so.6 (usual versioned sonames, FreeType's
 // .so.6; odd ones like libpython3.13.so.1.0 still

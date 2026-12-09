@@ -179,7 +179,7 @@ named_definition(definition: Node) as list? := match definition {
 	_: ø
 }
 
-# A pattern's body in the one hole notation of patterns and rules (user 2026-11-17): `$name` is a hole, `$name: Type`
+# A pattern's body in the one hole notation of patterns and rules: `$name` is a hole, `$name: Type`
 # a typed hole, `$name...` (typed `$name...: Node`) takes the rest of the items, and any other word stands for itself:
 #
 #   pattern If = (If $condition: Node $then: Node $else: Node)     code, the word If itself and three holes

@@ -518,7 +518,7 @@ arrow_edit(c: i32) as i32 := {
 	if c == ARROW_DOWN { return EDIT_DOWN }
 	EDIT_NONE
 }
-# an arrow with Alt: ← a word back, → a word on (user 11-10, card alt-arrow-navigation)
+# an arrow with Alt: ← a word back, → a word on
 with_alt(edit: i32) as i32 := if edit == EDIT_LEFT then EDIT_WORD_LEFT else if edit == EDIT_RIGHT then EDIT_WORD_RIGHT else edit
 # the line from byte at on
 after(line: text, at: i64) as text := text_from(line.address + at, (line.length - at) as u32)

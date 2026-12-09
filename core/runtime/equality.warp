@@ -21,7 +21,7 @@ node_equal(a: Node, b: Node) as bool := {
 	# two symbols (two cases of an enum: an `is_key(n, Op.Define)` that fails) as the last test below has them, past the
 	# other kinds' tests, none of which takes two symbols
 	if kind_code(a) == Kind.Symbol and kind_code(b) == Kind.Symbol { return symbols_equal(a, b) }
-	# a number's subtype as its number, `hex(123) == 123` (user 11-11)
+	# a number's subtype as its number, `hex(123) == 123`
 	if is_number_subtype(a) or is_number_subtype(b) { return node_equal(subtype_number(a), subtype_number(b)) }
 	# two instances: of one class, their fields equal (each read from its struct as a map)
 	if marked_kind(a) == Marked.Instance and marked_kind(b) == Marked.Instance and not is_null(instance_entries(a)) and not is_null(instance_entries(b)) { return same_bytes(key_name(a), key_name(b)) and node_equal(instance_entries(a), instance_entries(b)) }
