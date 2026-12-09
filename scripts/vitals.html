@@ -105,24 +105,6 @@ footer { color: var(--ink-3); font-size: 12px; }
     <div class="tiers" id="hello"></div>
   </section>
 
-  <section id="wap-section">
-    <h3>Cards on the board</h3>
-    <p class="section-note" id="wap-cards-note"></p>
-    <div class="chart" id="wap-cards-chart"></div>
-    <div class="side-by-side">
-      <div class="table-wrap"><table id="wap-done"></table></div>
-      <div class="table-wrap"><table id="wap-new"></table></div>
-    </div>
-    <p class="section-note">wap's lines per stage folder at each commit of main that touched wap/; each layer (a folder of wap/) by its nodes (comments count none), its code lines and its comment or blank lines; then the road to self-build, measured by scripts/wap-census.warp on each wap file (files emitted, the most frequent refusals; the front's refusals show among them), the cloud suite's census, committed as test/census.txt beside the test results (its time is shown beside the numbers); wap's tests (test/wap/run.sh, as last run); all of it measured by the native wap as people run it, no warp in between (since 2026-11-22; before, wap1, wap/ compiled by wap's seed and run by warp, and before 2026-11-20 old warp running wap's source): wap compiling its own compiler (the cheapest of three compiles) and hello (its cheapest warm run, the first run after a change in its note); and the files over the line limit. Hover a dot for its numbers, click it to open the commit.</p>
-    <div class="tiers" id="wap"></div>
-    <h3>Pace</h3>
-    <p class="section-note" id="wap-pace-note"></p>
-    <div class="legend"><span><i style="background:var(--s7)"></i>pushes to main</span><span><i style="background:var(--rule)"></i>commits</span></div>
-    <div class="chart" id="wap-pace"></div>
-    <h3>Recently</h3>
-    <div class="table-wrap"><table id="wap-recent"></table></div>
-  </section>
-
   <section>
     <h2>Tests passing</h2>
     <p class="section-note">Each committed results file, one panel per lane, on one shared scale from 50% to 100%. A dot is one run; click it to open the commit that saved it.</p>
@@ -174,9 +156,7 @@ footer { color: var(--ink-3); font-size: 12px; }
 <script>
 const DATA = __DATA__;
 const COMMIT_URL = "https://github.com/pannous/warp/commit/";
-// a commit of wap's own repository (pannous/wap, since wap left warp) links there, any other to warp
-const WAP_COMMIT_URL = "https://github.com/pannous/wap/commit/";
-const commitUrl = sha => (DATA.wap.own_commits.includes(sha) ? WAP_COMMIT_URL : COMMIT_URL) + sha;
+const commitUrl = sha => COMMIT_URL + sha;
 const GROUP_COLORS = ["--s1","--s2","--s3","--s4","--s5","--s6","--s7"];
 const WIDTH = 940, PAD = { left: 52, right: 12, top: 12, bottom: 26 };
 const rows = DATA.rows.map(([date, sha, subject, groups, delta, extensionsDelta, lib, test]) => ({ date, sha, subject, groups, delta, extensionsDelta, lib, test, core: groups.slice(0, -1).reduce((a, b) => a + b, 0), extensions: groups[groups.length - 1] }));
@@ -314,75 +294,6 @@ function trendPanel(holder, { label, value, note, lines, extraDots = [], describ
   });
 })();
 
-// wap, the new compiler (pannous/wap): its size beside the core's, the road to self-build, its tests, hello by wap, its
-// files over the line limit
-(function wap() {
-  const { sizes, over, limit, stages, layers, snapshots } = DATA.wap, holder = document.getElementById("wap");
-  const censuses = snapshots.filter(s => s.kind === "census"), nodeSizes = snapshots.filter(s => s.kind === "size" && s.nodes).sort((a, b) => a.time.localeCompare(b.time)), tests = snapshots.filter(s => s.kind === "tests");
-  const pointsOf = (list, ...fields) => list.filter(s => fields.every(f => typeof s[f] === "number")).map(s => [s.time, s.commit, ...fields.map(f => s[f])]);  // a snapshot from before a field was measured has no point
-  const noMeasurement = label => { holder.insertAdjacentHTML("beforeend", `<div class="tier"><div class="label">${label}</div><div class="empty">no measurement yet</div></div>`); };
-  const note = (point, extra = "") => `${point[1]} · ${point[0]}${extra}`;
-  // sizes: [date, commit, total, per stage, old core (unshown), files over the limit, [code, comment or blank] lines per layer]
-  const TOTAL = 2, OVER = 5, LAYERS = 6, EXTENSIONS = 7, STAGE_COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7"];
-  if (sizes.length) {
-    const latest = sizes[sizes.length - 1], describeSize = p => `${p[0]} · ${p[1]} · wap ${format(p[TOTAL])} lines (` + stages.map(name => `${name} ${p[3][name] || 0}`).join(", ") + ")";
-    const withExtensions = sizes.map(p => [...p, p[3].extensions || 0]);  // wap/extensions/ (appended, EXTENSIONS) is watched against extension sprawl
-    trendPanel(holder, { label: "wap source lines", value: `${format(latest[TOTAL])} lines`, note: note(latest, ` · ${percent(sizes[0][TOTAL], latest[TOTAL])} since ${shortDay(sizes[0][0].slice(0, 10))}`),
-      lines: [{ name: "wap/", points: sizes, index: TOTAL, color: "--s3", latest: latest[TOTAL] }, { name: "wap/extensions/", points: withExtensions, index: EXTENSIONS, color: "--s2", latest: latest[3].extensions || 0 }], describe: describeSize });
-    const byStage = stages.map((name, i) => ({ name, points: sizes.map(p => [p[0], p[1], p[3][name] || 0]), index: 2, color: STAGE_COLORS[i % STAGE_COLORS.length], latest: latest[3][name] || 0 }));
-    trendPanel(holder, { label: "wap source lines by stage folder", value: `${format(latest[TOTAL])} lines`, note: note(latest), lines: byStage, describe: (p, line) => `${p[0]} · ${p[1]} · ${line.name} ${p[2]} lines` });
-    trendPanel(holder, { label: `wap files over ${limit} lines`, value: String(latest[OVER]), note: note(latest, over.length ? " · " + over.map(([path, n]) => `${path.replace(/^wap\//, "")} ${n}`).join(", ") : ""),
-      lines: [{ name: "files", points: sizes, index: OVER, color: "--s2" }], describe: p => `${p[0]} · ${p[1]} · ${p[OVER]} files over ${limit} lines` });
-  } else noMeasurement("wap source lines");
-  // each layer (a folder of wap/) in three panels, one color throughout: its nodes, which comments never count, beside its
-  // code lines and its comment or blank lines, so comments growing show on their own (user 2026-11-21)
-  const layerColor = i => STAGE_COLORS[i % STAGE_COLORS.length], latestLayers = sizes.length ? sizes[sizes.length - 1][LAYERS] : {};
-  const layerPanel = (label, unit, linesOf, latestOf) => trendPanel(holder, { label, value: `${format(layers.reduce((sum, name) => sum + latestOf(name), 0))} ${unit}`,
-    note: "", lines: layers.map((name, i) => ({ name, points: linesOf(name), index: 2, color: layerColor(i), latest: latestOf(name) })),
-    describe: (p, line) => `${p[0]} · ${p[1]} · ${line.name} ${format(p[2])} ${unit}` });
-  if (nodeSizes.length) {
-    const latest = nodeSizes[nodeSizes.length - 1];
-    layerPanel("wap nodes by layer", "nodes", name => nodeSizes.map(s => [s.time, s.commit, s.nodes[name] || 0]), name => latest.nodes[name] || 0);
-  } else noMeasurement("wap nodes by layer");
-  if (sizes.length) {
-    [["wap code lines by layer", "code lines", 0], ["wap comment and blank lines by layer", "comment or blank lines", 1]].forEach(([label, unit, part]) =>
-      layerPanel(label, unit, name => sizes.map(p => [p[0], p[1], (p[LAYERS][name] || [0, 0])[part]]), name => (latestLayers[name] || [0, 0])[part]));
-  }
-  if (censuses.length) {
-    const latest = censuses[censuses.length - 1], census = (...fields) => pointsOf(censuses, ...fields);
-    const describeCensus = p => `${p[0]} · ${p[1]} · ${p.slice(2).join(" / ")}`;
-    trendPanel(holder, { label: "road to self-build: files", value: `${latest.emitted} emitted`, note: note([latest.commit, latest.time], ` · of ${latest.files} program files${latest.timed_out && latest.timed_out.length ? `, timed out: ${latest.timed_out.join(", ")}` : ""}${latest.missing ? `, ${latest.missing} without a result` : ""}`),
-      lines: [{ name: "emitted", points: census("emitted"), index: 2, color: "--s3" }], describe: describeCensus });
-  } else noMeasurement("road to self-build");
-  if (DATA.wap.census_missing) holder.insertAdjacentHTML("beforeend", `<div class="tier"><div class="label">road to self-build</div><div class="empty" style="color:#c0392b;font-weight:600">NO CENSUS: wap's main holds no test/census.txt with a total line (the cloud suite commits it after the tests); the numbers above are the last ones taken</div></div>`);
-  if (tests.length) {
-    const latest = tests[tests.length - 1], point = s => [s.time, null, s.passed, s.failed];
-    trendPanel(holder, { label: "wap tests", value: `${latest.passed} ✓ · ${latest.failed} ✗`, note: latest.commit ? note([latest.time, latest.commit], " · the cloud's run of all tests") : `test/wap/run.sh of all tests, run ${latest.time}`,
-      lines: [{ name: "passed", points: tests.map(point), index: 2, color: "--s3" }], describe: p => `${p[0]} · ${p[2]} passed, ${p[3]} failed` });
-  } else noMeasurement("wap tests");
-  // how much of the library and the samples the native wap takes (wap's scripts/coverage.sh, hourly), one panel each
-  const coverages = snapshots.filter(s => s.kind === "coverage");
-  [["lib modules", "modules", "module_count", "a program using each module runs"], ["samples", "samples", "sample_count", "run to their end"]].forEach(([label, field, count, how]) => {
-    if (!coverages.length) return noMeasurement(label);
-    const latest = coverages[coverages.length - 1];
-    trendPanel(holder, { label, value: `${latest[field]} / ${latest[count]}`, note: note([latest.time, latest.commit], ` · ${how}`),
-      lines: [{ name: field, points: coverages.map(s => [s.time, s.commit, s[field], s[count]]), index: 2, color: "--s3" }], describe: p => `${p[0]} · ${p[2]} of ${p[3]}` });
-  });
-  // what wap costs by the native wap, each the cheapest of its runs: compiling its own compiler, hello (warm, its first
-  // run after a change in the note); a snapshot from before a measure began has no point in its series
-  const timed = snapshots.filter(s => s.kind === "hello"), INSTRUCTIONS = [2, "G instructions", "instructions"], SECONDS = [3, "s", "seconds"];
-  const series = [["wap compiling its compiler", "native_build", [INSTRUCTIONS, SECONDS], () => ""],
-    ["hello by the native wap, warm", "native_hello", [INSTRUCTIONS, SECONDS], s => ` · first run after the change ${+s.native_hello_first[0].toFixed(3)} G, ${+s.native_hello_first[1].toFixed(3)} s`]];
-  series.forEach(([what, field, shown, first]) => {
-    const measured = timed.filter(s => s[field]), points = measured.map(s => [s.time, s.commit, ...s[field]]);
-    if (!measured.length) return noMeasurement(what);
-    const latest = measured[measured.length - 1];
-    shown.forEach(([index, unit, name]) =>
-      trendPanel(holder, { label: `${what}: ${name}`, value: `${+latest[field][index - 2].toFixed(3)} ${unit}`, note: note([latest.commit, latest.time], first(latest)),
-        lines: [{ name: what, points, index, color: "--s3" }], describe: p => `${p[0]} · ${p[1]} · ${+p[2].toFixed(3)} G instructions · ${+p[3].toFixed(3)} s` }));
-  });
-})();
-
 (function tiers() {
   const all = DATA.tiers.flatMap(([, , points]) => points.map(p => p[0]));
   const time = date => new Date(date.replace(" ", "T")).getTime();
@@ -463,16 +374,9 @@ function columnLines(snapshots, columns, container) {
     element("text", { x: WIDTH - right + 6, y: label.y, style: `fill: var(${label.color})` }, svg).textContent = label.text);
 }
 
-(function wapRecent() {
-  // wap's newest commits of work on main
-  const commits = (DATA.wap.recent || { commits: [] }).commits;
-  document.getElementById("wap-recent").innerHTML = commits.length ? `<thead><tr><th>When</th><th>Commit</th></tr></thead><tbody>` +
-    commits.map(([sha, time, subject]) => `<tr><td class="sha">${time}</td><td><a href="${WAP_COMMIT_URL}${sha}" target="_blank" rel="noopener" class="sha">${sha}</a> ${escape(subject)}</td></tr>`).join("") + "</tbody>" : "";
-})();
-
-// a board's cards per column over time, its newest Done cards and its newest cards; ids: the elements' prefix
-function cards(boardSnapshots, prefix) {
-  const byId = name => document.getElementById(prefix + name);
+// a board's cards per column over time, its newest Done cards
+function cards(boardSnapshots) {
+  const byId = name => document.getElementById(name);
   // Open: every card not Done, the curve of the work still ahead
   const open = columns => Object.entries(columns).reduce((sum, [column, count]) => column === "Done" ? sum : sum + count, 0);
   // the todo tool names the columns (in order) and their old names; a snapshot's counts are grouped by that, shown under
@@ -491,15 +395,13 @@ function cards(boardSnapshots, prefix) {
   const chart = byId("cards-chart"), draw = () => columnLines(snapshots, columns, chart);
   draw();
   addEventListener("resize", draw);
-  const table = (name, heading, list, column) => byId(name).innerHTML = list.length ? `<thead><tr><th>${heading}</th><th>Card</th></tr></thead><tbody>` +
-    list.map(([time, key, title, link, where]) => `<tr><td class="sha">${time.slice(5)}</td><td><a href="${link}" target="_blank" rel="noopener">${escape(key)}</a>${column && where ? ` · ${escape(where)}` : ""}<br><span class="card-title">${escape(title)}</span></td></tr>`).join("") + "</tbody>" : "";
-  table("done", "Done", latest.done || [], false);
-  if (byId("new")) table("new", "New", latest.new || [], true);
+  const table = (name, heading, list) => byId(name).innerHTML = list.length ? `<thead><tr><th>${heading}</th><th>Card</th></tr></thead><tbody>` +
+    list.map(([time, key, title, link]) => `<tr><td class="sha">${time.slice(5)}</td><td><a href="${link}" target="_blank" rel="noopener">${escape(key)}</a><br><span class="card-title">${escape(title)}</span></td></tr>`).join("") + "</tbody>" : "";
+  table("done", "Done", latest.done || []);
 }
-cards(DATA.cards, "");
-cards(DATA.wap.cards || [], "wap-");
+cards(DATA.cards);
 
-// pushes to main per hour and the commits they brought, for warp's main and wap's
+// pushes to main per hour and the commits they brought, 
 function pace(hours, container, noteElement) {
   const sum = (list, i) => list.reduce((a, h) => a + h[i], 0);
   const lastDay = hours.slice(-24);
@@ -526,7 +428,6 @@ function pace(hours, container, noteElement) {
   });
 }
 pace(DATA.pace, document.getElementById("pace"), document.getElementById("pace-note"));
-pace(DATA.wap_pace, document.getElementById("wap-pace"), document.getElementById("wap-pace-note"));
 
 (function builds() {
   const time = date => new Date(date.replace(" ", "T")).getTime();
