@@ -1,0 +1,43 @@
+--- a/wasmtime/src/runtime/store/gc.rs
++++ b/wasmtime/src/runtime/store/gc.rs
+@@ -182,6 +182,12 @@
+         Ok(())
+     }
+ 
++    /// warp: whether an allocation that does not fit collects (on, the default) or stops the run (off); an explicit
++    /// `gc` collects either way
++    pub fn collecting_set(&mut self, collecting: bool) {
++        self.0.inner.collecting = collecting;
++    }
++
+     /// Manually grow the GC heap by at least `bytes` bytes.
+     ///
+     /// For more information, see the documentation of [`Store::gc_heap_grow`].
+@@ -463,6 +469,8 @@
+ 
+                     let (value, oom) = oom.take_inner();
+                     let bytes_needed = oom.bytes_needed();
++                    // warp: a program that paused collecting stops loudly once its heap is full
++                    ensure!(self.collecting, "GC paused and heap full: no room for {bytes_needed} bytes");
+ 
+                     let mut store = WithoutGcZealAllocCounter::new(self);
+ 
+--- a/wasmtime/src/runtime/store.rs
++++ b/wasmtime/src/runtime/store.rs
+@@ -478,6 +478,8 @@
+     gc_store: Option<GcStore>,
+     #[cfg(feature = "gc")]
+     gc_data: gc::StoreGcData,
++    // warp: whether an allocation that does not fit collects (StoreContextMut::collecting_set)
++    collecting: bool,
+ 
+     // Numbers of resources instantiated in this store, and their limits
+     instance_count: usize,
+@@ -735,6 +737,7 @@
+             gc_store: None,
+             #[cfg(feature = "gc")]
+             gc_data: Default::default(),
++            collecting: true,
+             modules: ModuleRegistry::default(),
+             func_refs: FuncRefs::default(),
+             host_globals: TryPrimaryMap::new(),
