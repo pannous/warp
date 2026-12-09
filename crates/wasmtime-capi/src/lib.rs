@@ -11,6 +11,14 @@ pub extern "C" fn warp_config_gc_heap_initial_size_set(config: &mut wasm_config_
 	config_of(config).gc_heap_initial_size(bytes);
 }
 
+/// A GC heap of one size that never grows: it starts at its size in a reservation of that size it may not leave, so a
+/// failed growth leaves the collection that preceded it, and a run whose live set outgrows half of it (the copying
+/// collector's one side) traps with GC heap out of memory
+#[unsafe(no_mangle)]
+pub extern "C" fn warp_config_gc_heap_fixed_set(config: &mut wasm_config_t, bytes: u64) {
+	config_of(config).gc_heap_initial_size(bytes).gc_heap_reservation(bytes).gc_heap_reservation_for_growth(0).gc_heap_may_move(false);
+}
+
 /// The collector: 1 deferred reference counting, 2 copying, anything else auto (copying, as this build has it)
 #[unsafe(no_mangle)]
 pub extern "C" fn warp_config_collector_set(config: &mut wasm_config_t, collector: i64) {
