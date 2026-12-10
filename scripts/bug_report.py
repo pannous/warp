@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """The playground's bug button (card bug-report): a comment with the program and its output becomes a board card.
 
+One service per project in PROJECTS (--project, default warp), each with its own unit, port, tokens and board.
 The browser can't hold a GitHub secret, so the report goes through pannous.com:
-  serve     on pannous.com (unit warp-bug-report behind Ferron's /warp-bug-report): checks the shared token, keeps
-            the report as a JSON file in the state directory and makes its card at once with the GitHub token
-            /etc/warp/github-token: an issue of pannous/warp on the board, in Next (express: Now, as urgent as a card
-            the user drops there; a comment saying "later": Later); done reports move to done/. The Mac's cron gives the card its key (todo keys).
+  serve     on pannous.com (unit <project>-bug-report behind Ferron's /<project>-bug-report): checks the shared
+            token, keeps the report as a JSON file in the state directory and makes its card at once with the GitHub
+            token /etc/warp/github-token: an issue of pannous/<project> on its board, in Next (express: Now, as urgent
+            as a card the user drops there; a comment saying "later": Later); done reports move to done/. The Mac's cron gives the card its key (todo keys).
   pull      on the Mac (cron), the fallback for reports whose card GitHub refused: adds each with `todo add` (into
             Next; express: --urgent, into Now), then acknowledges it
   list, ack <id>…   what pull runs on the server
@@ -13,6 +14,7 @@ The browser can't hold a GitHub secret, so the report goes through pannous.com:
   token     prints the playground address that stores the owner token (no report limit) in this browser
 Notes: notes/bug_report.md.
 """
+import argparse
 import hmac
 import json
 import os
@@ -26,23 +28,38 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+PROJECTS = {"warp": {"port": 5691, "board": 1}, "wap": {"port": 5692, "board": 10}}  # board: github.com/users/pannous/projects/<n>
+COMMAND_NAMES = ["serve", "list", "ack", "pull", "install", "token"]
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=COMMAND_NAMES)
+    parser.add_argument("report_ids", nargs="*", help="for ack: the reports to move to done/")
+    parser.add_argument("--project", choices=PROJECTS, default="warp")
+    return parser.parse_args()
+
+
+ARGUMENTS = arguments()
+PROJECT = ARGUMENTS.project
+SERVICE = f"{PROJECT}-bug-report"
 SERVER = "pannous.com"
-PORT = int(os.environ.get("BUG_REPORT_PORT", 5691))
-STATE = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/warp-bug-report"))
+PORT = PROJECTS[PROJECT]["port"]
+STATE = Path(os.environ.get("STATE_DIRECTORY", f"/var/lib/{SERVICE}"))  # set by systemd's StateDirectory
 DONE = "done"
-REMOTE_SCRIPT = "/opt/warp-bug-report/bug_report.py"
-REMOTE_TOKEN = "/etc/warp-bug-report.token"  # the shared token the playground carries
-REMOTE_OWNER_TOKEN = "/etc/warp-bug-report.owner-token"  # the user's own: no limits
-GITHUB_TOKEN = "/etc/warp/github-token"  # the user's fine-grained token: Contents, Issues, Projects
+REMOTE_SCRIPT = f"/opt/{SERVICE}/bug_report.py"
+REMOTE_TOKEN = f"/etc/{SERVICE}.token"  # the shared token the playground carries
+REMOTE_OWNER_TOKEN = f"/etc/{SERVICE}.owner-token"  # the user's own: no limits
+GITHUB_TOKEN = "/etc/warp/github-token"  # the user's token for every project: Contents, Issues, Projects
 GITHUB_GRAPHQL = "https://api.github.com/graphql"
 OWNER = "pannous"
-REPOSITORY_NAME = "warp"
-BOARD_NUMBER = 1  # https://github.com/users/pannous/projects/1
-UNIT_PATH = "/etc/systemd/system/warp-bug-report.service"
-TOKEN_FILE = Path("~/.config/warp/bug-report-token")  # on the Mac (expanded there: the server unit has no home)
-OWNER_TOKEN_FILE = Path("~/.config/warp/bug-report-owner-token")
-REPOSITORY = os.environ.get("WARP_MAIN_CHECKOUT", os.path.expanduser("~/dev/angles/warp"))
-PLAYGROUND = "https://warp.pannous.com/"
+REPOSITORY_NAME = PROJECT
+BOARD_NUMBER = PROJECTS[PROJECT]["board"]
+UNIT_PATH = f"/etc/systemd/system/{SERVICE}.service"
+TOKEN_FILE = Path(f"~/.config/{PROJECT}/bug-report-token")  # on the Mac (expanded there: the server unit has no home)
+OWNER_TOKEN_FILE = Path(f"~/.config/{PROJECT}/bug-report-owner-token")
+REPOSITORY = os.path.expanduser(f"~/dev/angles/{PROJECT}")
+PLAYGROUND = f"https://{PROJECT}.pannous.com/"
 TOKEN_PARAMETER = "bug_token"  # playground.js BUG_TOKEN_PARAMETER
 # user 2026-11-09: who sent a report is proven by GitHub metadata, never by text: the owner's cards get OWNER_LABEL,
 # which nobody opening an issue can set (the gatekeeper and agents trust the label, not the card's first line)
@@ -59,6 +76,7 @@ CONSOLE_SUMMARY = "the page's console, its errors and the worker's messages (dat
 TITLE_MAX = 50  # done (card bug-report-title-max) TITLE_MAX
 TITLE_MARK = "🐞 "
 QUICK_MARK = "⚡"  # a quick fix: a Next card for the next free worker, no urgent alert
+NOW_COLUMN, NEXT_COLUMN = "In progress", "Todo"  # the board's names (todo columns), which todo calls Now and Next
 LATER_COLUMN = "Later"  # a comment saying the word "later" (card if-such): not now, nor next
 LATER_WORD = re.compile(r"\blater\b", re.IGNORECASE)
 BOARD_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
@@ -75,17 +93,16 @@ SET_COLUMN = """mutation($project: ID!, $item: ID!, $field: ID!, $option: String
   updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field,
     value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }"""
 UNIT = f"""[Unit]
-Description=warp playground bug reports (card bug-report, warp scripts/bug_report.py)
+Description={PROJECT} playground bug reports (card bug-report, warp scripts/bug_report.py)
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 {REMOTE_SCRIPT} serve
-Environment=BUG_REPORT_PORT={PORT}
+ExecStart=/usr/bin/python3 {REMOTE_SCRIPT} serve --project {PROJECT}
 LoadCredential=token:{REMOTE_TOKEN}
 LoadCredential=owner:{REMOTE_OWNER_TOKEN}
 LoadCredential=github:{GITHUB_TOKEN}
 DynamicUser=yes
-StateDirectory=warp-bug-report
+StateDirectory={SERVICE}
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -120,14 +137,16 @@ def make_card(report):
     title, body = card_of(report)
     board = graphql(BOARD_QUERY, owner=OWNER, name=REPOSITORY_NAME, number=BOARD_NUMBER)
     project, status = board["user"]["projectV2"]["id"], board["user"]["projectV2"]["field"]
+    options = {option["name"]: option["id"] for option in status["options"]}
+    if column_of(report) not in options:  # checked before the issue exists, so a failure leaves no half card
+        raise RuntimeError(f"the board has no column {column_of(report)!r}, only {sorted(options)}")
     labels = [board["repository"]["label"]["id"]] if report["owner"] else []
     issue = graphql(CREATE_ISSUE, repository=board["repository"]["id"], title=title, body=body,
                     labels=labels)["createIssue"]["issue"]
     item = graphql(ADD_ITEM, project=project, content=issue["id"])["addProjectV2ItemById"]["item"]
     board_card = BOARD_CARD_URL % item["databaseId"]
     graphql(UPDATE_BODY, issue=issue["id"], body=f"{body}\n\nBoard card: {board_card}")
-    option = next(option["id"] for option in status["options"] if option["name"] == column_of(report))
-    graphql(SET_COLUMN, project=project, item=item["id"], field=status["id"], option=option)
+    graphql(SET_COLUMN, project=project, item=item["id"], field=status["id"], option=options[column_of(report)])
     return {"card": issue["url"], "board": board_card}
 
 
@@ -226,7 +245,7 @@ class ReportHandler(BaseHTTPRequestHandler):
             urls = make_card(report)
         except Exception as failure:
             (STATE / f"{report_id}.json").write_text(json.dumps(report))
-            print(f"{report_id}: no card ({failure}); queued for the Mac's pull", file=sys.stderr, flush=True)
+            print(f"{report_id}: no card ({failure!r}); queued for the Mac's pull", file=sys.stderr, flush=True)
             return self.reply(200, {"queued": report_id})
         (STATE / DONE / f"{report_id}.json").write_text(json.dumps(report))
         self.reply(200, urls)
@@ -269,7 +288,7 @@ def column_of(report):
     """Now for express, Later when the comment says "later", else Next"""
     if not report["express"] and LATER_WORD.search(report["comment"]):
         return LATER_COLUMN
-    return "Now" if report["express"] else "Next"
+    return NOW_COLUMN if report["express"] else NEXT_COLUMN
 
 
 def provenance(report):
@@ -285,7 +304,7 @@ def card_of(report):
     mark = TITLE_MARK + (QUICK_MARK if report.get("quick") else "")
     title = mark + shortened(comment.splitlines()[0], TITLE_MAX - len(mark))
     # the playground's "include source" unticked sends no program and no output: the card leaves them out
-    program = [fenced(report["code"], "warp")] if report["code"].strip() else []
+    program = [fenced(report["code"], PROJECT)] if report["code"].strip() else []
     output = ["Output:", fenced(report["output"])] if report["output"].strip() else []
     console = report.get("console", "").strip()
     folded = [f"<details><summary>{CONSOLE_SUMMARY}</summary>\n\n{fenced(console)}\n\n</details>"] if console else []
@@ -295,12 +314,12 @@ def card_of(report):
 
 
 def pull():
-    reports = json.loads(remote(f"python3 {REMOTE_SCRIPT} list"))
+    reports = json.loads(remote(f"python3 {REMOTE_SCRIPT} list --project {PROJECT}"))
     for report_id, report in reports.items():
         title, body = card_of(report)
         column = ["--urgent"] if report["express"] else [column_of(report)]  # the user's card, not an agent's (Soon)
         subprocess.run(["todo", "add", title, *column, "-b", body], cwd=REPOSITORY, check=True)
-        remote(f"python3 {REMOTE_SCRIPT} ack {report_id}")
+        remote(f"python3 {REMOTE_SCRIPT} ack {report_id} --project {PROJECT}")
         print(f"{time.strftime('%F %T')} {report_id} → card: {title}")
 
 
@@ -317,18 +336,13 @@ def install():
     remote(f"mkdir -p {Path(REMOTE_SCRIPT).parent} && umask 077 && cat > {REMOTE_TOKEN}", input=local_token())
     remote(f"umask 077 && cat > {REMOTE_OWNER_TOKEN}", input=local_token(OWNER_TOKEN_FILE))
     remote(f"cat > {REMOTE_SCRIPT}", input=Path(__file__).read_text())
-    remote(f"cat > {UNIT_PATH} && systemctl daemon-reload && systemctl enable --now warp-bug-report"
-           " && systemctl restart warp-bug-report", input=UNIT)
-    print(remote("systemctl is-active warp-bug-report").strip())
+    remote(f"cat > {UNIT_PATH} && systemctl daemon-reload && systemctl enable --now {SERVICE}"
+           f" && systemctl restart {SERVICE}", input=UNIT)
+    print(remote(f"systemctl is-active {SERVICE}").strip())
 
 
-COMMANDS = {"serve": serve, "list": list_reports, "pull": pull, "install": install,
-            "token": lambda: print(f"{PLAYGROUND}?{TOKEN_PARAMETER}={local_token(OWNER_TOKEN_FILE)}")}
+COMMANDS = {"serve": serve, "list": list_reports, "ack": lambda: acknowledge(ARGUMENTS.report_ids), "pull": pull,
+            "install": install, "token": lambda: print(f"{PLAYGROUND}?{TOKEN_PARAMETER}={local_token(OWNER_TOKEN_FILE)}")}
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["ack"]:
-        acknowledge(sys.argv[2:])
-    elif sys.argv[1:2] and sys.argv[1] in COMMANDS:
-        COMMANDS[sys.argv[1]]()
-    else:
-        sys.exit(__doc__)
+    COMMANDS[ARGUMENTS.command]()
