@@ -1,7 +1,7 @@
 // warp-assistant: the playground's assistant for visitors without an Anthropic key of their own (card assistant-proxy).
-// No open relay: it answers only the playground's Origin, after a Turnstile check (POST /session gives a session token
+// No open relay: it answers only the playgrounds' Origins (PLAYGROUND_ORIGIN, space-separated: warp's and wap's), after a Turnstile check (POST /session gives a session token
 // for an hour), rate-limited per IP; it pins the model and each task's max_tokens and builds the system prompt itself
-// from web/playground/assistant.json, so a caller chooses only the task, the messages and, for chat, the program.
+// from the asking playground's assistant.json and guides, so a caller chooses only the task, the messages and, for chat, the program.
 // POST /messages answers as the Messages API does (errors too: { error: { message } }).
 // CORS: ACAO + Cross-Origin-Resource-Policy: cross-origin for that Origin only (the playground is COEP require-corp),
 // and every answer Varies on Origin so a foreign refusal is never reused for it (card cors-blocked-request).
@@ -9,13 +9,11 @@
 // TURNSTILE_SECRET, SESSION_SECRET, and OWNER_TOKEN_HASH, the SHA-256 (hex) of the owner's token (the bug button's,
 // ~/.config/warp/bug-report-owner-token): that token in place of the Turnstile check opens a session, so the owner never
 // sees the challenge (card owner-token-session). Deploy: wrangler deploy (in this folder). Test: node web/assistant/test_assistant.mjs
-import ASSISTANT from "../playground/assistant.json";
-
 const MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 const API_VERSION = "2023-06-01";
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const SESSION_SECONDS = 3600;
-const GUIDE_KEPT_MS = 3600 * 1000; // the playground's guides are read again after this
+const GUIDE_KEPT_MS = 3600 * 1000; // a playground's assistant.json and guides are read again after this
 const MAX_MESSAGES = 24;
 const MAX_INPUT_CHARACTERS = 24000; // the messages' and the program's text together
 const ROLES = ["user", "assistant"];
@@ -26,7 +24,7 @@ const NOT_SET_UP = "The playground's shared assistant is not set up yet: paste y
 export default {
 	async fetch(request, env) {
 		const origin = request.headers.get("origin");
-		const allowed = origin === env.PLAYGROUND_ORIGIN;
+		const allowed = env.PLAYGROUND_ORIGIN.split(" ").includes(origin);
 		// always Vary Origin so a refusal is never reused for the playground; ACAO and CORP only when allowed —
 		// the playground is cross-origin isolated (COEP require-corp), so the proxy must opt in as cross-origin
 		const withCors = answer => {
@@ -38,7 +36,7 @@ export default {
 			return answer;
 		};
 		if (!allowed) return withCors(failure(403, "This assistant answers only the warp playground."));
-		const answer = request.method === "OPTIONS" ? preflight() : await answered(request, env).catch(problem => problem instanceof Response ? problem : failure(500, problem.message));
+		const answer = request.method === "OPTIONS" ? preflight() : await answered(request, env, origin).catch(problem => problem instanceof Response ? problem : failure(500, problem.message));
 		return withCors(answer);
 	},
 };
@@ -47,7 +45,7 @@ const failure = (status, message) => Response.json({ type: "error", error: { typ
 
 const preflight = () => new Response(null, { headers: { "access-control-allow-methods": "POST", "access-control-allow-headers": "authorization, content-type", "access-control-max-age": "86400" } });
 
-async function answered(request, env) {
+async function answered(request, env, origin) {
 	if (request.method !== "POST") throw failure(405, "POST /session or /messages.");
 	if (!env.ANTHROPIC_API_KEY || !env.TURNSTILE_SECRET || !env.SESSION_SECRET) throw failure(503, NOT_SET_UP);
 	const address = request.headers.get("cf-connecting-ip") ?? "";
@@ -57,7 +55,7 @@ async function answered(request, env) {
 	if (path === "/session") return Response.json({ session: await openSession(body, address, env) });
 	if (path !== "/messages") throw failure(404, "POST /session or /messages.");
 	await checkSession(request, address, env);
-	return claudeAnswer(body, env);
+	return claudeAnswer(body, env, origin);
 }
 
 // ---- sessions: one Turnstile check (the owner's token instead), then a token signed for this address that holds an hour ---
@@ -109,20 +107,22 @@ async function signature(text, secret) {
 
 // ---- the answer: the task's prompt, model and tokens are this Worker's, only the messages are the caller's ------------
 
-async function claudeAnswer({ task, messages, program = "" }, env) {
-	if (!Object.hasOwn(ASSISTANT.tasks, task)) throw failure(400, `Unknown task ${task}: one of ${Object.keys(ASSISTANT.tasks).join(", ")}.`);
+async function claudeAnswer({ task, messages, program = "" }, env, origin) {
 	const wellFormed = Array.isArray(messages) && messages.length > 0 && messages.length <= MAX_MESSAGES && typeof program === "string"
 		&& messages.every(message => ROLES.includes(message?.role) && typeof message.content === "string");
 	if (!wellFormed) throw failure(400, `messages: 1 to ${MAX_MESSAGES} of { role: user or assistant, content: text }; program: text.`);
 	const characters = messages.reduce((sum, message) => sum + message.content.length, program.length);
 	if (characters > MAX_INPUT_CHARACTERS) throw failure(413, `The program and the messages are longer than ${MAX_INPUT_CHARACTERS} characters.`);
+	// the caller's part is checked first; the playground's settings are read only for a well-formed request
+	const { settings: ASSISTANT, guide } = await playgroundOf(origin);
+	if (!Object.hasOwn(ASSISTANT.tasks, task)) throw failure(400, `Unknown task ${task}: one of ${Object.keys(ASSISTANT.tasks).join(", ")}.`);
 	const { tokens, thinking } = ASSISTANT.tasks[task];
 	const reply = await fetch(MESSAGES_URL, {
 		method: "POST",
 		headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": API_VERSION, "content-type": "application/json" },
 		body: JSON.stringify({
 			model: ASSISTANT.proxy_model,
-			system: await systemPrompt(task, program, env),
+			system: systemPrompt(task, program, ASSISTANT, guide),
 			messages: messages.map(({ role, content }) => ({ role, content })),
 			max_tokens: tokens,
 			thinking: thinking === false ? NO_THINKING : undefined,
@@ -137,24 +137,25 @@ async function claudeAnswer({ task, messages, program = "" }, env) {
 	return new Response(reply.body, { status: reply.status, headers: { "content-type": "application/json" } });
 }
 
-let guide; // { text, until }: the playground's guides as last read
+const playgrounds = new Map(); // origin → { settings, guide, until }: its assistant.json and guides as last read
 
-async function warpGuide(env) {
-	if (guide?.until > Date.now()) return guide.text;
-	const texts = await Promise.all(ASSISTANT.guides.map(async file => {
-		const answer = await fetch(`${env.PLAYGROUND_ORIGIN}/${file}`);
+async function playgroundOf(origin) {
+	if (playgrounds.get(origin)?.until > Date.now()) return playgrounds.get(origin);
+	const read = async file => {
+		const answer = await fetch(`${origin}/${file}`);
 		if (!answer.ok) throw failure(502, `The playground's ${file} could not be read (HTTP status ${answer.status}).`);
 		return answer.text();
-	}));
-	guide = { text: texts.filter(Boolean).join("\n\n"), until: Date.now() + GUIDE_KEPT_MS };
-	return guide.text;
+	};
+	const settings = JSON.parse(await read("assistant.json"));
+	const guide = (await Promise.all(settings.guides.map(read))).filter(Boolean).join("\n\n");
+	playgrounds.set(origin, { settings, guide, until: Date.now() + GUIDE_KEPT_MS });
+	return playgrounds.get(origin);
 }
 
 // the same as web/playground/assistant.js systemPrompt, which builds it for a pasted key: the intro, guide and task
 // prompt are a cached prefix (the same bytes call after call), the program (chat) follows it uncached
-async function systemPrompt(task, program, env) {
-	const { intro, tasks } = ASSISTANT;
-	const fixed = [intro, await warpGuide(env), tasks[task].prompt].filter(Boolean).join("\n\n");
+function systemPrompt(task, program, { intro, tasks }, guide) {
+	const fixed = [intro, guide, tasks[task].prompt].filter(Boolean).join("\n\n");
 	const shown = tasks[task].program && program ? [{ type: "text", text: program }] : [];
 	return [{ type: "text", text: fixed, cache_control: { type: "ephemeral" } }, ...shown];
 }

@@ -6,7 +6,7 @@ compatibility_date = "2026-09-01"
 workers_dev = true
 
 [vars]
-PLAYGROUND_ORIGIN = "https://warp.pannous.com" # the only Origin answered; its guides are read from there too
+PLAYGROUND_ORIGIN = "https://warp.pannous.com https://wap.pannous.com" # the Origins answered, space-separated; each one's assistant.json and guides are read from it
 
 # per visitor address: completion asks at most once a second of paused typing
 [[ratelimits]]
