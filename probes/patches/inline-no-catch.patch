@@ -1,0 +1,24 @@
+diff --git a/wasmtime-internal-cranelift/src/compiler.rs b/wasmtime-internal-cranelift/src/compiler.rs
+index 29fee69..bf07f9c 100644
+--- a/wasmtime-internal-cranelift/src/compiler.rs
++++ b/wasmtime-internal-cranelift/src/compiler.rs
+@@ -1054,8 +1054,18 @@ impl InliningCompiler for Compiler {
+                             .code
+                             .downcast_ref::<Option<Box<CompilerContext>>>()
+                             .unwrap();
++                        let callee = &cx.as_ref().unwrap().codegen_context.func;
++                        // A function with a `try_call` treats every register
++                        // as clobbered, so it saves all callee-saved registers
++                        // in its prologue: a cost only the callee's own calls
++                        // should pay, not every call of the caller.
++                        if !callee.dfg.exception_tables.is_empty()
++                            && caller.dfg.exception_tables.is_empty()
++                        {
++                            return InlineCommand::KeepCall;
++                        }
+                         InlineCommand::Inline {
+-                            callee: Cow::Borrowed(&cx.as_ref().unwrap().codegen_context.func),
++                            callee: Cow::Borrowed(callee),
+                             // We've already visited the callee for inlining
+                             // due to our bottom-up approach, no need to
+                             // visit it again.

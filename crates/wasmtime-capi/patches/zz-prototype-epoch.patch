@@ -1,0 +1,14 @@
+diff --git a/wasmtime/src/config.rs b/wasmtime/src/config.rs
+index 9292c48..4aef0d2 100644
+--- a/wasmtime/src/config.rs
++++ b/wasmtime/src/config.rs
+@@ -790,6 +790,9 @@ impl Config {
+     /// - [`Store::epoch_deadline_callback`](crate::Store::epoch_deadline_callback)
+     /// - [`Store::epoch_deadline_async_yield_and_update`](crate::Store::epoch_deadline_async_yield_and_update)
+     pub fn epoch_interruption(&mut self, enable: bool) -> &mut Self {
++        // PROTOTYPE for measuring, never to land: PROTO=epoch=no
++        #[cfg(feature = "std")]
++        let enable = enable && !std::env::var("PROTO").is_ok_and(|p| p.contains("epoch=no"));
+         self.tunables.epoch_interruption = Some(enable);
+         self
+     }

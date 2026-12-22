@@ -1,0 +1,307 @@
+diff --git a/wasmtime/src/runtime/vm/gc/enabled/copying.rs b/wasmtime/src/runtime/vm/gc/enabled/copying.rs
+index 9d69157..51bcd07 100644
+--- a/wasmtime/src/runtime/vm/gc/enabled/copying.rs
++++ b/wasmtime/src/runtime/vm/gc/enabled/copying.rs
+@@ -19,7 +19,7 @@ use crate::runtime::vm::{
+ };
+ use crate::{Engine, bail_bug, prelude::*};
+ use core::{
+-    alloc::Layout, any::Any, mem, num::NonZeroU32, ptr::NonNull, sync::atomic::AtomicUsize,
++    alloc::Layout, any::Any, mem, num::NonZeroU32, ptr, ptr::NonNull, sync::atomic::AtomicUsize,
+ };
+ use wasmtime_environ::copying::{
+     ALIGN, ARRAY_LENGTH_OFFSET, CopyingTypeLayouts, HEADER_COPIED_BIT, HEADER_SIZE, InlineTraceInfo,
+@@ -107,6 +107,7 @@ unsafe impl GcHeapObject for VMCopyingHeaderAndForwardingRef {
+ impl VMCopyingHeaderAndForwardingRef {
+     /// Get the forwarding reference for this object, if it has been copied
+     /// during the current collection.
++    #[inline]
+     fn forwarding_ref(&self) -> Result<Option<VMGcRef>> {
+         debug_assert!(
+             self.header.object_size()
+@@ -498,30 +499,56 @@ impl CopyingHeap {
+         Ok(())
+     }
+ 
+-    /// Get-or-create the location of this idle-space ref in the new active
+-    /// semi-space.
+-    fn forward(&mut self, from_ref: &VMGcRef) -> Result<VMGcRef> {
+-        debug_assert!(!from_ref.is_i31());
+-        debug_assert!(self.is_in_idle_space(from_ref.heap_index()?.get()));
++    /// The heap's memory: its base and its length in bytes.
++    #[inline]
++    fn heap_bytes(&self) -> (*mut u8, usize) {
++        let vmmemory = self.vmmemory.as_ref().unwrap();
++        (vmmemory.base.as_ptr(), vmmemory.current_length())
++    }
+ 
+-        if let Some(to_ref) = self
+-            .index(header_and_forwarding_ref(from_ref))?
+-            .forwarding_ref()?
++    /// The object at `index`, when it is aligned and at least the smallest
++    /// object fits there.
++    #[inline]
++    fn object_at(&self, index: u32) -> Result<*mut VMCopyingHeaderAndForwardingRef> {
++        let (base, len) = self.heap_bytes();
++        let start = usize::try_from(index)?;
++        if !index.is_multiple_of(ALIGN)
++            || start + mem::size_of::<VMCopyingHeaderAndForwardingRef>() > len
+         {
+-            return Ok(to_ref);
++            bail_bug!("gc object out-of-bounds or misaligned");
+         }
+-        self.copy(from_ref)
++        // Safety: just checked to be within the heap's memory, and the heap's
++        // base is page-aligned.
++        Ok(unsafe { base.add(start).cast() })
+     }
+ 
+-    /// Copy this idle-space ref into the new active semi-space and return its
+-    /// new location.
+-    fn copy(&mut self, from_ref: &VMGcRef) -> Result<VMGcRef> {
++    /// Get-or-create the location of this idle-space ref in the new active
++    /// semi-space.
++    #[inline]
++    fn forward(&mut self, from_ref: &VMGcRef) -> Result<VMGcRef> {
+         debug_assert!(!from_ref.is_i31());
+         let from_index = from_ref.heap_index()?.get();
+         debug_assert!(self.is_in_idle_space(from_index));
+-        debug_assert!(!self.index(copying_ref(from_ref))?.copied());
+ 
+-        let size = self.index(copying_ref(from_ref))?.object_size();
++        // Safety: `object_at` checked the pointer, and nothing else borrows the
++        // heap here.
++        let from_object = unsafe { &*self.object_at(from_index)? };
++        if let Some(to_ref) = from_object.forwarding_ref()? {
++            return Ok(to_ref);
++        }
++        self.copy(from_index, from_object.header.object_size())
++    }
++
++    /// Copy this idle-space object into the new active semi-space and return
++    /// its new location.
++    fn copy(&mut self, from_index: u32, size: u32) -> Result<VMGcRef> {
++        let from_object = self.object_at(from_index)?;
++        let (base, len) = self.heap_bytes();
++        let from_start = usize::try_from(from_index)?;
++        let size_usize = usize::try_from(size)?;
++        if !size.is_multiple_of(ALIGN) || from_start + size_usize > len {
++            bail_bug!("corrupt gc heap");
++        }
+         let to_index = match self.allocate(size) {
+             Some(i) => i,
+             None => {
+@@ -533,33 +560,33 @@ survived collection, since the active space is the same size as the idle space",
+             }
+         };
+         debug_assert!(self.is_in_active_space(to_index));
++        let to_start = usize::try_from(to_index)?;
++        if to_start + size_usize > len || from_start.abs_diff(to_start) < size_usize {
++            bail_bug!("corrupt gc heap");
++        }
+ 
+         let to_ref = match NonZeroU32::new(to_index).and_then(VMGcRef::from_heap_index) {
+             Some(r) => r,
+             None => bail_bug!("invalid to_index"),
+         };
+ 
+-        // Copy the object bytes.
+-        let from_start = usize::try_from(from_index)?;
+-        let to_start = usize::try_from(to_index)?;
+-        let size_usize = usize::try_from(size)?;
+-        let heap = self.heap_slice_mut();
+-        if heap
+-            .get(from_start..)
+-            .and_then(|s| s.get(..size_usize))
+-            .is_none()
+-            || heap
+-                .get(to_start..)
+-                .and_then(|s| s.get(..size_usize))
+-                .is_none()
+-        {
+-            bail_bug!("corrupt gc heap");
++        // Copy the object bytes. Most objects are a few `ALIGN` blocks, copied
++        // inline by their constant size rather than by a call of `memcpy`.
++        //
++        // Safety: both ranges were just checked to be within the heap's memory
++        // and not to overlap.
++        unsafe {
++            let from = base.add(from_start).cast_const();
++            let to = base.add(to_start);
++            match size_usize {
++                32 => ptr::copy_nonoverlapping(from, to, 32),
++                48 => ptr::copy_nonoverlapping(from, to, 48),
++                64 => ptr::copy_nonoverlapping(from, to, 64),
++                _ => ptr::copy_nonoverlapping(from, to, size_usize),
++            }
++            // Set the forwarding ref in the old (idle-space) object.
++            (*from_object).set_forwarding_ref(to_ref.unchecked_copy());
+         }
+-        heap.copy_within(from_start..from_start + size_usize, to_start);
+-
+-        // Set the forwarding ref in the old (idle-space) object.
+-        self.index_mut(header_and_forwarding_ref(from_ref))?
+-            .set_forwarding_ref(to_ref.unchecked_copy());
+ 
+         // If this is an externref, insert it into the active externref list.
+         if self
+@@ -591,15 +618,28 @@ survived collection, since the active space is the same size as the idle space",
+         let index = gc_ref.heap_index()?.get();
+         debug_assert!(self.is_in_active_space(index));
+ 
+-        let inline_info = self.index(copying_ref(gc_ref))?.inline_trace_info();
++        let object = self.object_at(index)?;
++        // Safety: `object_at` checked the pointer.
++        let (inline_info, object_size) = unsafe {
++            (
++                (*object).header.inline_trace_info(),
++                (*object).header.object_size(),
++            )
++        };
+         let object_start = usize::try_from(index)?;
++        // Every field scanned below is checked to be within the object, and the
++        // object is within the heap's memory.
++        let object_size = usize::try_from(object_size)?;
++        if object_start + object_size > self.heap_bytes().1 {
++            bail_bug!("corrupt gc heap");
++        }
+ 
+         match inline_info {
+             InlineTraceInfo::Struct { gc_ref_bitmap } => {
+                 let mut remaining = gc_ref_bitmap;
+                 while remaining != 0 {
+                     let slot = remaining.trailing_zeros();
+-                    self.scan_field(object_start, HEADER_SIZE + slot * 4)?;
++                    self.scan_field(object_start, object_size, HEADER_SIZE + slot * 4)?;
+                     remaining &= remaining - 1;
+                 }
+             }
+@@ -616,7 +656,7 @@ survived collection, since the active space is the same size as the idle space",
+                             Some(i) => i,
+                             None => bail_bug!("array element offset overflow"),
+                         };
+-                        self.scan_field(object_start, elem_offset)?;
++                        self.scan_field(object_start, object_size, elem_offset)?;
+                     }
+                 }
+             }
+@@ -628,7 +668,7 @@ survived collection, since the active space is the same size as the idle space",
+                 match trace_infos.trace_info(&ty, trace_state)? {
+                     TraceInfo::Struct { gc_ref_offsets } => {
+                         for &offset in gc_ref_offsets {
+-                            self.scan_field(object_start, offset)?;
++                            self.scan_field(object_start, object_size, offset)?;
+                         }
+                     }
+                     TraceInfo::Array { .. } => {
+@@ -640,23 +680,17 @@ survived collection, since the active space is the same size as the idle space",
+         Ok(())
+     }
+ 
++    /// Forward the reference in the field at `offset` of the object at
++    /// `object_start`, whose `object_size` bytes are within the heap's memory.
+     #[inline]
+-    fn scan_field(&mut self, object_start: usize, offset: u32) -> Result<()> {
++    fn scan_field(&mut self, object_start: usize, object_size: usize, offset: u32) -> Result<()> {
+         let offset = usize::try_from(offset)?;
+-        let field_start = match object_start.checked_add(offset) {
+-            Some(start) => start,
+-            None => bail_bug!("field offset overflow"),
+-        };
+-        let field_end = field_start + mem::size_of::<u32>();
+-
+-        let raw = match self
+-            .heap_slice()
+-            .get(field_start..)
+-            .and_then(|s| s.first_chunk())
+-        {
+-            Some(raw) => u32::from_le_bytes(*raw),
+-            None => bail_bug!("corrupt gc heap"),
+-        };
++        if offset + mem::size_of::<u32>() > object_size || offset % mem::align_of::<u32>() != 0 {
++            bail_bug!("corrupt gc heap");
++        }
++        // Safety: within the object, which is within the heap's memory.
++        let field = unsafe { self.heap_bytes().0.add(object_start + offset).cast::<u32>() };
++        let raw = u32::from_le(unsafe { field.read() });
+ 
+         if let Some(child) = VMGcRef::from_raw_u32(raw)
+             && !child.is_i31()
+@@ -665,8 +699,7 @@ survived collection, since the active space is the same size as the idle space",
+             let new_ref = self.forward(&child)?;
+             debug_assert!(self.is_in_active_space(new_ref.heap_index()?.get()));
+             // Write the new reference back.
+-            let new_raw = new_ref.as_raw_u32().to_le_bytes();
+-            self.heap_slice_mut()[field_start..field_end].copy_from_slice(&new_raw);
++            unsafe { field.write(new_ref.as_raw_u32().to_le()) };
+         }
+ 
+         Ok(())
+diff --git a/wasmtime/src/runtime/vm/gc/gc_ref.rs b/wasmtime/src/runtime/vm/gc/gc_ref.rs
+index e119046..df2111c 100644
+--- a/wasmtime/src/runtime/vm/gc/gc_ref.rs
++++ b/wasmtime/src/runtime/vm/gc/gc_ref.rs
+@@ -44,6 +44,7 @@ impl VMGcHeader {
+     ///
+     /// Returns `None` if this header does not name a valid kind, since headers
+     /// come out of the untrusted GC heap.
++    #[inline]
+     pub fn kind(&self) -> Option<VMGcKind> {
+         VMGcKind::from_high_bits_of_u32(self.kind)
+     }
+@@ -52,6 +53,7 @@ impl VMGcHeader {
+     ///
+     /// False for a header whose kind bits do not name a valid kind, since
+     /// headers come out of the untrusted GC heap.
++    #[inline]
+     pub fn matches_kind(&self, kind: VMGcKind) -> bool {
+         self.kind().is_some_and(|k| k.matches(kind))
+     }
+@@ -60,6 +62,7 @@ impl VMGcHeader {
+     ///
+     /// These are bits are reserved for `GcRuntime` implementations to make use
+     /// of however they see fit.
++    #[inline]
+     pub fn reserved_u26(&self) -> u32 {
+         self.kind & VMGcKind::UNUSED_MASK
+     }
+@@ -69,6 +72,7 @@ impl VMGcHeader {
+     /// # Panics
+     ///
+     /// Panics if the given `value` has any of the upper 6 bits set.
++    #[inline]
+     pub fn set_reserved_u26(&mut self, value: u32) {
+         assert!(
+             VMGcKind::value_fits_in_unused_bits(value),
+@@ -171,6 +175,7 @@ impl VMGcRef {
+     /// The given index should point to a valid GC-managed object within this
+     /// reference's associated heap. Failure to uphold this will be memory safe,
+     /// but will lead to general failures such as panics or incorrect results.
++    #[inline]
+     pub fn from_raw_u32(raw: u32) -> Option<Self> {
+         Some(Self::from_raw_non_zero_u32(NonZeroU32::new(raw)?))
+     }
+@@ -183,6 +188,7 @@ impl VMGcRef {
+     ///
+     /// Returns `None` when the index is not 2-byte aligned and therefore
+     /// conflicts with the `i31ref` discriminant.
++    #[inline]
+     pub fn from_heap_index(index: NonZeroU32) -> Option<Self> {
+         if (index.get() & Self::I31_REF_DISCRIMINANT) == 0 {
+             Some(Self::from_raw_non_zero_u32(index))
+@@ -194,6 +200,7 @@ impl VMGcRef {
+     /// Create a new `VMGcRef` from the given raw value.
+     ///
+     /// Does not discriminate between indices into a GC heap and `i31ref`s.
++    #[inline]
+     pub fn from_raw_non_zero_u32(raw: NonZeroU32) -> Self {
+         VMGcRef(raw)
+     }
+@@ -230,6 +237,7 @@ impl VMGcRef {
+     /// Get this GC reference as a u32 index into its GC heap.
+     ///
+     /// Panics when called for `i31ref`s.
++    #[inline]
+     pub fn heap_index(&self) -> Result<NonZeroU32> {
+         if self.is_i31() {
+             bail_bug!("attempted to get heap index of i31")

@@ -1,0 +1,124 @@
+diff --git a/wasmtime-internal-cranelift/src/func_environ/gc.rs b/wasmtime-internal-cranelift/src/func_environ/gc.rs
+index b20b8d1..e4e2f07 100644
+--- a/wasmtime-internal-cranelift/src/func_environ/gc.rs
++++ b/wasmtime-internal-cranelift/src/func_environ/gc.rs
+@@ -1050,61 +1050,6 @@ pub fn translate_array_len(
+     Ok(result)
+ }
+ 
+-struct ArraySizeInfo {
+-    /// The `i32` size of the whole array object, in bytes.
+-    obj_size: ir::Value,
+-
+-    /// The `i32` size of each one of the array's elements, in bytes.
+-    one_elem_size: ir::Value,
+-
+-    /// The `i32` size of the array's base object, in bytes. This is also the
+-    /// offset from the start of the array object to its elements.
+-    base_size: ir::Value,
+-}
+-
+-/// Emit code to get the dynamic size (in bytes) of a whole array object, along
+-/// with some other related bits.
+-fn emit_array_size_info(
+-    func_env: &mut FuncEnvironment<'_>,
+-    builder: &mut FunctionBuilder<'_>,
+-    array_type_index: ModuleInternedTypeIndex,
+-    // `i32` value containing the array's length.
+-    array_len: ir::Value,
+-) -> WasmResult<ArraySizeInfo> {
+-    let array_layout = func_env.array_layout(array_type_index)?;
+-
+-    // Note that we check for overflow below because we can't trust the array's
+-    // length: it came from inside the GC heap.
+-    //
+-    // We check for 32-bit multiplication overflow by performing a 64-bit
+-    // multiplication and testing the high bits.
+-    let one_elem_size = builder
+-        .ins()
+-        .iconst(ir::types::I64, i64::from(array_layout.elem_size));
+-    let array_len = builder.ins().uextend(ir::types::I64, array_len);
+-    let all_elems_size = builder.ins().imul(one_elem_size, array_len);
+-
+-    let high_bits = builder.ins().ushr_imm_u(all_elems_size, 32);
+-    builder.ins().trapnz(high_bits, TRAP_GC_HEAP_CORRUPT);
+-
+-    let all_elems_size = builder.ins().ireduce(ir::types::I32, all_elems_size);
+-    let base_size = builder
+-        .ins()
+-        .iconst(ir::types::I32, i64::from(array_layout.base_size));
+-    let obj_size =
+-        builder
+-            .ins()
+-            .uadd_overflow_trap(all_elems_size, base_size, TRAP_GC_HEAP_CORRUPT);
+-
+-    let one_elem_size = builder.ins().ireduce(ir::types::I32, one_elem_size);
+-
+-    Ok(ArraySizeInfo {
+-        obj_size,
+-        one_elem_size,
+-        base_size,
+-    })
+-}
+-
+ /// Get the bounds-checked address of an element in an array.
+ ///
+ /// The emitted code will trap if `index >= array.length`.
+@@ -1135,43 +1080,23 @@ fn array_elem_addr(
+     let in_bounds = builder.ins().icmp(IntCC::UnsignedLessThan, index, len);
+     func_env.trapz(builder, in_bounds, TRAP_ARRAY_OUT_OF_BOUNDS);
+ 
+-    // Compute the size (in bytes) of the whole array object.
+-    let ArraySizeInfo {
+-        obj_size,
+-        one_elem_size,
+-        base_size,
+-    } = emit_array_size_info(func_env, builder, array_type_index, len)?;
+-
+-    // Compute the offset of the `index`th element within the array object.
+-    //
+-    // NB: no need to check for overflow here, since at this point we know that
+-    // `len * elem_size + base_size` did not overflow and `i < len`.
+-    let offset_in_elems = builder.ins().imul(index, one_elem_size);
+-    let offset_in_array = builder.ins().iadd(offset_in_elems, base_size);
+-
+-    // Finally, use the object size and element offset we just computed to
+-    // perform our implementation-internal bounds checks.
+-    //
+-    // Checking the whole object's size, rather than the `index`th element's
+-    // size allows these bounds checks to be deduplicated across repeated
+-    // accesses to the same array at different indices.
++    // The reference to the `index`th element, in 32 bits.
+     //
+-    // This check should not be visible to Wasm, and serve to protect us from
+-    // our own implementation bugs. The goal is to keep any potential widgets
+-    // confined within the GC heap, and turn what would otherwise be a security
+-    // vulnerability into a simple bug.
+-    //
+-    // TODO: Ideally we should fold the first Wasm-visible bounds check into
+-    // this internal bounds check, so that we aren't performing multiple,
+-    // redundant bounds checks. But we should figure out how to do this in a way
+-    // that doesn't defeat the object-size bounds checking's deduplication
+-    // mentioned above.
++    // The array's length came from inside the GC heap, which we can't trust, so
++    // these operations may wrap around when the heap is corrupt. The result is
++    // an index into the GC heap like any other then, and is bounds checked as
++    // one: an access through it stays confined within the GC heap.
++    let array_layout = func_env.array_layout(array_type_index)?;
++    let elem_size = array_layout.elem_size;
++    let base_size = array_layout.base_size;
++    let offset_in_elems = builder.ins().imul_imm_s(index, i64::from(elem_size));
++    let elem_ref = builder.ins().iadd(array_ref, offset_in_elems);
+     Ok(func_env.prepare_gc_ref_access(
+         builder,
+-        array_ref,
+-        BoundsCheck::DynamicObjectField {
+-            offset: offset_in_array,
+-            object_size: obj_size,
++        elem_ref,
++        BoundsCheck::StaticOffset {
++            offset: base_size,
++            access_size: u8::try_from(elem_size).unwrap(),
+         },
+     ))
+ }
