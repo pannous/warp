@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# scripts/wasmtime-c-api.sh [--from <tree>] [<folder>…]: warp's native libraries built for this machine into /opt/cargo (a no-op when
+# scripts/wasmtime-c-api.sh [--from <tree>] [--headers] [<folder>…]: warp's native libraries built for this machine into /opt/cargo (a no-op when
 # current), and copied into each folder, default the one beside the warp binary on PATH: warp's wasmtime C API
 # (crates/wasmtime-capi, card wasmtime-bundled) and wgpu-native's release (libwgpu_native, card gpu-functions). The
 # window, the sound, the web view and the GPU are warp's own (lib/host/native_host.warp, over SDL3, WebKit, wgpu-native and
-# the system's libraries by FFI).
+# the system's libraries by FFI). The C headers of the library go into each folder's include/, --headers: they alone.
 # after-push.sh installs them beside warp and into the main checkout's lib/, rebuild.sh into a tree's lib/, the library
 # folder a native build links from and its executables find them in (rpath); the release workflow runs it for lib/
 set -eu -o pipefail
@@ -16,6 +16,8 @@ if [ "${1-}" = --from ]; then
   [ "$tree_script" -ef "$0" ] || exec "$tree_script" "$@"
 fi
 checkout=$(cd "$(dirname "$0")/.." && pwd)
+headers_only=
+if [ "${1-}" = --headers ]; then headers_only=1; shift; fi
 [ $# -gt 0 ] || set -- "$(dirname "$(readlink -f "$(command -v warp)")")"
 export CARGO_TARGET_DIR=${WARP_WASMTIME_TARGET:-/opt/cargo/warp-wasmtime}
 WGPU_VERSION=29.0.1.1
@@ -41,6 +43,40 @@ fetched() {
   mv "$1.new" "$1"
 }
 
+# the C headers of the library, in <CARGO_TARGET_DIR>/include: wasmtime's own, from the crate Cargo.lock pins, its
+# conf.h stating the features Cargo.toml builds the C API with (upstream's CMake writes it), and warp's functions
+headers_made() {
+  local crate=$checkout/crates/wasmtime-capi include=$CARGO_TARGET_DIR/include archive sha256 name feature
+  local impl=wasmtime-c-api-impl-$WASMTIME_VERSION
+  sha256=$(awk '/^name = "wasmtime-c-api-impl"/ { found = 1 } found && /^checksum/ { gsub(/"/, "", $3); print $3; exit }' "$crate/Cargo.lock")
+  archive=$CARGO_TARGET_DIR/$impl.crate
+  fetched "$archive" "https://static.crates.io/crates/wasmtime-c-api-impl/$impl.crate" "$sha256"
+  rm -rf "$include" "$CARGO_TARGET_DIR/$impl"
+  tar -xzf "$archive" -C "$CARGO_TARGET_DIR" "$impl/include"
+  mv "$CARGO_TARGET_DIR/$impl/include" "$include" && rmdir "$CARGO_TARGET_DIR/$impl"
+  # (the C++ wrappers are no part of what warp ships)
+  find "$include" -name '*.hh' -delete
+  set --
+  for feature in $(sed -n '/^wasmtime-c-api = /{s/.*features = \[\(.*\)\].*/\1/;s/[",]/ /g;p;}' "$crate/Cargo.toml"); do
+    name=WASMTIME_FEATURE_$(echo "$feature" | tr 'a-z-' 'A-Z_')
+    set -- "$@" -e "s/^#cmakedefine $name\$/#define $name/"
+  done
+  [ $# -gt 0 ] || { echo "wasmtime-c-api.sh: no features of wasmtime-c-api found in $crate/Cargo.toml" >&2; return 1; }
+  sed "$@" -e 's|^#cmakedefine \(.*\)$|/* #undef \1 */|' "$include/wasmtime/conf.h.in" >"$include/wasmtime/conf.h"
+  rm "$include/wasmtime/conf.h.in"
+  cp "$crate"/include/*.h "$include/"
+}
+# the headers as a whole, in place of the folder's own
+headers_installed() {
+  diff -rq "$CARGO_TARGET_DIR/include" "$1" >/dev/null 2>&1 && return
+  rm -rf "$1.new" && cp -R "$CARGO_TARGET_DIR/include" "$1.new" && rm -rf "$1" && mv "$1.new" "$1"
+  echo "wasmtime-c-api: $1"
+}
+headers_made
+if [ -n "$headers_only" ]; then
+  for folder in "$@"; do headers_installed "$folder/include"; done
+  exit
+fi
 # wasmtime with warp's patches (crates/wasmtime-capi/patches/, paths from the folder holding the crates): each
 # patched crate from crates.io, unpacked into crates/wasmtime-capi/patched/<crate> and patched anew whenever the
 # patches change
@@ -126,4 +162,5 @@ for folder in "$@"; do
   # (a platform wgpu-native ships no release for gets none: its programs paint on the CPU)
   if [ -n "$gpu_built" ]; then installed "$gpu_built" "$folder"; fi
   if [ -n "$sdl_built" ]; then installed "$sdl_built" "$folder"; fi
+  headers_installed "$folder/include"
 done
