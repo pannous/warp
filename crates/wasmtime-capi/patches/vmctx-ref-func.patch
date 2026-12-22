@@ -1,15 +1,3 @@
-diff -ru a/wasmtime/src/config.rs b/wasmtime/src/config.rs
---- a/wasmtime/src/config.rs	2026-11-13 19:38:41.901362177 +0100
-+++ b/wasmtime/src/config.rs	2026-11-13 19:38:41.904047129 +0100
-@@ -98,7 +98,7 @@
- 
- /// warp: the version machine code is kept under: warp's patches change what compiled code reads
- /// (`VMStoreContext::subtype_display`), so code compiled by another wasmtime 50 never runs here
--const WARP_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+warp-subtype-display");
-+const WARP_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+warp-subtype-display+ref-func");
- 
- impl Default for ModuleVersionStrategy {
-     fn default() -> Self {
 diff -ru a/wasmtime/src/runtime/vm/instance.rs b/wasmtime/src/runtime/vm/instance.rs
 --- a/wasmtime/src/runtime/vm/instance.rs	2026-11-13 19:38:41.888680291 +0100
 +++ b/wasmtime/src/runtime/vm/instance.rs	2026-11-13 19:38:41.891185993 +0100

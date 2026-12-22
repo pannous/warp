@@ -5,8 +5,8 @@
  }
  
 +/// warp: the version machine code is kept under: warp's patches change what compiled code reads
-+/// (`VMStoreContext::subtype_display`), so code compiled by another wasmtime 50 never runs here
-+const WARP_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+warp-subtype-display");
++/// and how objects lie in its heap, so code compiled by another wasmtime 50, or with other patches (their hash), never runs here
++const WARP_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "+warp-", include_str!("../../.patches"));
 +
  impl Default for ModuleVersionStrategy {
      fn default() -> Self {

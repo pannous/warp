@@ -1,0 +1,168 @@
+diff --git a/wasmtime-environ/src/gc/copying.rs b/wasmtime-environ/src/gc/copying.rs
+index b203d65..5e61831 100644
+--- a/wasmtime-environ/src/gc/copying.rs
++++ b/wasmtime-environ/src/gc/copying.rs
+@@ -3,17 +3,16 @@
+ use super::*;
+ use core::mem;
+ 
+-/// The size of the `VMCopyingHeader` header for GC objects.
++/// The size of the header of GC objects: the offset of an object's own data.
+ ///
+-/// Note: This is 16 (not 12) because `VMGcHeader` has `align(8)`, so the
+-/// `repr(C)` struct has 4 bytes of trailing padding after the `object_size`
+-/// field.
+-pub const HEADER_SIZE: u32 = 16;
++/// Note: This is less than the size of `VMCopyingHeader`, whose last field is
++/// the first word of the object's data.
++pub const HEADER_SIZE: u32 = 12;
+ 
+ /// The alignment of all GC objects in the copying collector.
+ ///
+ /// All objects and all layouts must be a multiple of this alignment.
+-pub const ALIGN: u32 = 16;
++pub const ALIGN: u32 = 8;
+ 
+ /// The offset of the length field in a `VMCopyingArrayHeader`.
+ pub const ARRAY_LENGTH_OFFSET: u32 = HEADER_SIZE;
+@@ -173,7 +172,6 @@ impl GcTypeLayouts for CopyingTypeLayouts {
+ 
+     fn array_layout(&self, ty: &WasmArrayType) -> GcArrayLayout {
+         let mut layout = common_array_layout(ty, HEADER_SIZE, ALIGN, ARRAY_LENGTH_OFFSET);
+-        debug_assert!(layout.align <= ALIGN);
+         layout.align = ALIGN;
+         debug_assert!(layout.base_size >= MIN_OBJECT_SIZE);
+         layout
+@@ -187,7 +185,6 @@ impl GcTypeLayouts for CopyingTypeLayouts {
+             layout.size = MIN_OBJECT_SIZE;
+         }
+         layout.size = layout.size.next_multiple_of(ALIGN);
+-        debug_assert!(layout.align <= ALIGN);
+         layout.align = ALIGN;
+         debug_assert!(layout.size >= MIN_OBJECT_SIZE);
+         Ok(layout)
+@@ -196,7 +193,6 @@ impl GcTypeLayouts for CopyingTypeLayouts {
+     fn exn_layout(&self, ty: &WasmExnType) -> Result<GcStructLayout, OutOfMemory> {
+         let mut layout = common_exn_layout(ty, HEADER_SIZE, ALIGN)?;
+         layout.size = layout.size.next_multiple_of(ALIGN);
+-        debug_assert!(layout.align <= ALIGN);
+         layout.align = ALIGN;
+         debug_assert!(layout.size >= MIN_OBJECT_SIZE);
+         Ok(layout)
+diff --git a/wasmtime-environ/src/vmtypes.rs b/wasmtime-environ/src/vmtypes.rs
+index 19ca667..f38439a 100644
+--- a/wasmtime-environ/src/vmtypes.rs
++++ b/wasmtime-environ/src/vmtypes.rs
+@@ -854,6 +854,12 @@ macro_rules! for_each_vm_type {
+ 
+                 /// The size of this object in the GC heap.
+                 pub(crate) object_size: u32,
++
++                /// The first word of the object's own data, here so that it is
++                /// no padding: an array's length, an exception's tag instance,
++                /// a struct's first field, or, once the object is copied to
++                /// the new semi-space, the reference to its new location.
++                pub(crate) first_word: u32,
+             }
+         }
+     };
+diff --git a/wasmtime/src/runtime/vm/gc/enabled/copying.rs b/wasmtime/src/runtime/vm/gc/enabled/copying.rs
+index 9d69157..4cf7a94 100644
+--- a/wasmtime/src/runtime/vm/gc/enabled/copying.rs
++++ b/wasmtime/src/runtime/vm/gc/enabled/copying.rs
+@@ -89,10 +89,9 @@ impl VMCopyingHeader {
+ /// During collection, after an object has been copied to the new semi-space,
+ /// its old location is overwritten with the forwarding reference pointing to
+ /// the new location.
+-#[repr(C)]
++#[repr(transparent)]
+ struct VMCopyingHeaderAndForwardingRef {
+     header: VMCopyingHeader,
+-    forwarding_ref: Option<VMGcRef>,
+ }
+ 
+ // Safety: All copying collector objects have a `VMCopyingHeader` and space for
+@@ -113,8 +112,8 @@ impl VMCopyingHeaderAndForwardingRef {
+                 >= u32::try_from(mem::size_of::<VMCopyingHeaderAndForwardingRef>()).unwrap()
+         );
+         Ok(if self.header.copied() {
+-            match self.forwarding_ref.as_ref() {
+-                Some(r) => Some(r.unchecked_copy()),
++            match VMGcRef::from_raw_u32(self.header.first_word) {
++                Some(r) => Some(r),
+                 None => bail_bug!("should always have a forwarding ref if the copied bit is set"),
+             }
+         } else {
+@@ -130,15 +129,14 @@ impl VMCopyingHeaderAndForwardingRef {
+                 >= u32::try_from(mem::size_of::<VMCopyingHeaderAndForwardingRef>()).unwrap()
+         );
+         self.header.set_copied();
+-        self.forwarding_ref = Some(forwarding_ref);
++        self.header.first_word = forwarding_ref.as_raw_u32();
+     }
+ }
+ 
+ /// The header for an array in the copying collector.
+-#[repr(C)]
++#[repr(transparent)]
+ struct VMCopyingArrayHeader {
+     header: VMCopyingHeader,
+-    length: u32,
+ }
+ 
+ unsafe impl GcHeapObject for VMCopyingArrayHeader {
+@@ -873,6 +871,7 @@ unsafe impl GcHeap for CopyingHeap {
+         *self.index_mut(copying_ref(&gc_ref))? = VMCopyingHeader {
+             header,
+             object_size,
++            first_word: 0,
+         };
+         Ok(Ok(gc_ref))
+     }
+@@ -921,7 +920,8 @@ unsafe impl GcHeap for CopyingHeap {
+         };
+ 
+         self.index_mut(gc_ref.as_typed_unchecked::<VMCopyingArrayHeader>())?
+-            .length = length;
++            .header
++            .first_word = length;
+ 
+         Ok(Ok(gc_ref.into_arrayref_unchecked()))
+     }
+@@ -936,7 +936,8 @@ unsafe impl GcHeap for CopyingHeap {
+         debug_assert!(arrayref.as_gc_ref().is_typed::<VMCopyingArrayHeader>(self));
+         Ok(self
+             .index::<VMCopyingArrayHeader>(arrayref.as_gc_ref().as_typed_unchecked())?
+-            .length)
++            .header
++            .first_word)
+     }
+ 
+     fn allocated_bytes(&self) -> usize {
+@@ -1220,7 +1221,7 @@ mod tests {
+     fn vm_copying_header_size_align() {
+         assert_eq!(
+             wasmtime_environ::copying::HEADER_SIZE as usize,
+-            core::mem::size_of::<VMCopyingHeader>(),
++            core::mem::offset_of!(VMCopyingHeader, first_word),
+         );
+         // The struct's natural alignment must not exceed ALIGN, which is
+         // enforced by the bump allocator.
+@@ -1233,7 +1234,7 @@ mod tests {
+     fn vm_copying_array_header_length_offset() {
+         assert_eq!(
+             wasmtime_environ::copying::ARRAY_LENGTH_OFFSET,
+-            u32::try_from(core::mem::offset_of!(VMCopyingArrayHeader, length)).unwrap(),
++            u32::try_from(core::mem::offset_of!(VMCopyingArrayHeader, header.first_word)).unwrap(),
+         );
+     }
+ 
+@@ -1250,7 +1251,7 @@ mod tests {
+     fn vm_copying_forwarding_ref_offset() {
+         assert_eq!(
+             wasmtime_environ::copying::FORWARDING_REF_OFFSET as usize,
+-            core::mem::offset_of!(VMCopyingHeaderAndForwardingRef, forwarding_ref),
++            core::mem::offset_of!(VMCopyingHeaderAndForwardingRef, header.first_word),
+         );
+     }
+ 
