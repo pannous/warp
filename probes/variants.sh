@@ -8,6 +8,8 @@ patches=$tree/crates/wasmtime-capi/patches
 cleared() { rm -f "$patches"/y-*.patch; }
 trap cleared EXIT
 cleared
-for patch in "$@"; do cp "$tree/probes/patches/$patch.patch" "$patches/y-$(printf %02d $((++count)))-$patch.patch"; done
+# (applied in the order given: the folder's patches go by name)
+for ((at = 1; at <= $#; at++)); do cp "$tree/probes/patches/${!at}.patch" "$patches/y-$at-${!at}.patch"; done
+mkdir -p "$tree/data/lib-$name"
 WARP_WASMTIME_TARGET=$tree/data/target bash "$tree/scripts/wasmtime-c-api.sh" "$tree/data/lib-$name"
 ls -la "$tree/data/lib-$name/libwarp_wasmtime.dylib"
