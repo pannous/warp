@@ -1,5 +1,5 @@
 # warp's wasmtime C API (card wasmtime-bundled, notes/native_rebuild_speed.md): wasmtime's own C API with the copying
-# collector, which Collector::Auto then picks, the null collector, and the setters its C API lacks. The native warp (core/native/driver.warp)
+# collector, which Collector::Auto then picks, the null collector, shared memories (threads), and the setters its C API lacks. The native warp (core/native/driver.warp)
 # and built executables load it beside warp as libwarp_wasmtime (@rpath). Its own workspace: wasmtime 50 here, the
 # harness's 49 elsewhere. Built by scripts/wasmtime-c-api.sh, locally and per platform by .github/workflows/release.yml
 [package]
@@ -17,7 +17,7 @@ name = "warp_wasmtime"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-wasmtime-c-api = { version = "=50.0.0", package = "wasmtime-c-api-impl", default-features = false, features = ["wasi", "cache", "parallel-compilation", "gc", "gc-drc", "gc-copying", "gc-null", "cranelift"] }
+wasmtime-c-api = { version = "=50.0.0", package = "wasmtime-c-api-impl", default-features = false, features = ["wasi", "cache", "parallel-compilation", "threads", "gc", "gc-drc", "gc-copying", "gc-null", "cranelift"] }
 wasmtime = { version = "=50.0.0", default-features = false }
 
 # tests/subtype_display.rs writes its module as text
