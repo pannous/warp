@@ -86,7 +86,7 @@ const STATE_SECONDS = 600;
 const MAX_WASM_BYTES = 10 * 1024 * 1024; // Workers' paid script limit; the free plan's 3 MB gzipped is checked by Cloudflare
 const WASM_MAGIC = [0, 0x61, 0x73, 0x6d];
 const COMPATIBILITY_DATE = "2026-09-01";
-const ALLOWED_ORIGINS = [/^https:\/\/warp\.pannous\.com$/, /^https:\/\/pannous\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
+const ALLOWED_ORIGINS = [/^https:\/\/warp\.pannous\.com$/, /^https:\/\/wax\.pannous\.com$/, /^https:\/\/pannous\.github\.io$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
 const USER_AGENT = "warp-hosting";
 // a login popup's ticket (deploy.js): GitHub's login page cuts the popup off from the playground (window.opener is null
 // after it), so the playground fetches the login by its ticket, and the popup becomes the deployed program's tab
