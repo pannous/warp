@@ -1,0 +1,276 @@
+--- a/wasmtime/src/runtime/store/gc.rs
++++ b/wasmtime/src/runtime/store/gc.rs
+@@ -467,8 +467,15 @@
+                 Ok(oom) => {
+                     log::trace!("Got GC heap OOM: {oom}");
+ 
+-                    let (value, oom) = oom.take_inner();
++                    let (mut value, oom) = oom.take_inner();
+                     let bytes_needed = oom.bytes_needed();
++                    // warp: a program that paused collecting first fills its heap
++                    if !self.collecting && self.unwrap_gc_store_mut().gc_heap.fill_before_collecting() {
++                        match alloc_func(self, value) {
++                            Ok(x) => return Ok(x),
++                            Err(e) => value = e.downcast::<crate::GcHeapOutOfMemory<T>>()?.take_inner().0,
++                        }
++                    }
+                     // warp: a program that paused collecting stops loudly once its heap is full
+                     ensure!(self.collecting, "GC paused and heap full: no room for {bytes_needed} bytes");
+ 
+--- a/wasmtime/src/runtime/vm/gc/enabled/copying.rs
++++ b/wasmtime/src/runtime/vm/gc/enabled/copying.rs
+@@ -19,7 +19,8 @@
+ };
+ use crate::{Engine, bail_bug, prelude::*};
+ use core::{
+-    alloc::Layout, any::Any, mem, num::NonZeroU32, ptr::NonNull, sync::atomic::AtomicUsize,
++    alloc::Layout, any::Any, mem, num::NonZeroU32, ops::Range, ptr::NonNull,
++    sync::atomic::AtomicUsize,
+ };
+ use wasmtime_environ::copying::{
+     ALIGN, ARRAY_LENGTH_OFFSET, CopyingTypeLayouts, HEADER_COPIED_BIT, HEADER_SIZE, InlineTraceInfo,
+@@ -31,6 +32,15 @@
+ #[expect(clippy::cast_possible_truncation, reason = "known to not overflow")]
+ const GC_REF_ARRAY_ELEMS_OFFSET: u32 = ARRAY_LENGTH_OFFSET + (mem::size_of::<u32>() as u32);
+ 
++/// warp: a collection runs once the objects allocated since the last one take this many times what it left live, and
++/// at least the floor, so the memory used follows what the program keeps; the heap's size is only the most it may take.
++/// Wax compiling itself, 573 MB live at most: 4.1 GB without this, 2.1 GB and 2 % more instructions with it; a floor of
++/// 256 MB took 1.8 GB and 21 % more, for most collections come while little lives (2027-01-01)
++const NEW_PER_LIVE_PERCENT: u64 = 150;
++const NEW_BYTES_FLOOR: u64 = 1 << 30;
++/// warp: a collection that emptied more than this gives the pages back to the system
++const EMPTIED_BYTES_KEPT: usize = 64 << 20;
++
+ /// The copying collector.
+ #[derive(Default)]
+ pub struct CopyingCollector {
+@@ -191,12 +201,12 @@
+         self.inner.get_mut().bump_ptr = val;
+     }
+ 
+-    fn active_space_end(&self) -> u32 {
++    fn allocation_end(&self) -> u32 {
+         // Safety: `inner` is valid to read from.
+         unsafe { (*self.inner.get()).active_space_end }
+     }
+ 
+-    fn set_active_space_end(&mut self, val: u32) {
++    fn set_allocation_end(&mut self, val: u32) {
+         self.inner.get_mut().active_space_end = val;
+     }
+ }
+@@ -257,6 +267,13 @@
+     /// The start of the active semi-space.
+     active_space_start: u32,
+ 
++    /// warp: the end of the active semi-space; the one in `vmctx_data`, where allocating stops, comes before it while
++    /// the heap is to collect before the semi-space is full.
++    active_space_end: u32,
++
++    /// warp: the bump pointer as the last collection left it.
++    collected_bump_ptr: u32,
++
+     /// The start of the idle semi-space.
+     idle_space_start: u32,
+ 
+@@ -295,6 +312,8 @@
+             vmmemory: None,
+             vmctx_data: VMCopyingHeapDataCell::default(),
+             active_space_start: 0,
++            active_space_end: 0,
++            collected_bump_ptr: 0,
+             idle_space_start: 0,
+             idle_space_end: 0,
+             worklist_ptr: 0,
+@@ -312,11 +331,28 @@
+     }
+ 
+     fn active_space_end(&self) -> u32 {
+-        self.vmctx_data.active_space_end()
++        self.active_space_end
+     }
+ 
++    /// Allocating may go on to the semi-space's end, until `collect_after` says otherwise.
+     fn set_active_space_end(&mut self, val: u32) {
+-        self.vmctx_data.set_active_space_end(val);
++        self.active_space_end = val;
++        self.vmctx_data.set_allocation_end(val);
++    }
++
++    /// warp: collect once `new_bytes` more are allocated after `bump_ptr`, or the active semi-space is full.
++    fn collect_after(&mut self, bump_ptr: u32, new_bytes: u64) {
++        let end = u64::from(bump_ptr) + new_bytes;
++        let end = u32::try_from(end).unwrap_or(u32::MAX) & !(ALIGN - 1);
++        self.vmctx_data
++            .set_allocation_end(end.min(self.active_space_end));
++    }
++
++    /// warp: collect once the new objects outgrow those the last collection left.
++    fn follow_live(&mut self) {
++        let live = u64::from(self.collected_bump_ptr - self.active_space_start);
++        let new_bytes = (live * NEW_PER_LIVE_PERCENT / 100).max(NEW_BYTES_FLOOR);
++        self.collect_after(self.collected_bump_ptr, new_bytes);
+     }
+ 
+     fn capacity(&self) -> u32 {
+@@ -334,6 +370,8 @@
+ 
+         self.resize_semi_spaces();
+         self.reset_bump_ptr();
++        self.collected_bump_ptr = self.bump_ptr();
++        self.follow_live();
+     }
+ 
+     fn resize_semi_spaces(&mut self) {
+@@ -398,8 +436,12 @@
+ 
+         let result = self.bump_ptr();
+         let new_bump_ptr = result.checked_add(size)?;
+-        if new_bump_ptr > self.active_space_end() {
+-            return None;
++        if new_bump_ptr > self.vmctx_data.allocation_end() {
++            // warp: right after a collection another one frees nothing, so what does not fit gets the room
++            if new_bump_ptr > self.active_space_end() || result != self.collected_bump_ptr {
++                return None;
++            }
++            self.collect_after(new_bump_ptr, NEW_BYTES_FLOOR);
+         }
+ 
+         self.set_bump_ptr(new_bump_ptr);
+@@ -701,6 +743,8 @@
+             vmmemory,
+             vmctx_data: _,
+             active_space_start,
++            active_space_end: _,
++            collected_bump_ptr,
+             idle_space_start,
+             idle_space_end,
+             worklist_ptr,
+@@ -712,6 +756,7 @@
+         *no_gc_count = 0;
+         *vmmemory = None;
+         *active_space_start = 0;
++        *collected_bump_ptr = 0;
+         *idle_space_start = 0;
+         *idle_space_end = 0;
+         *worklist_ptr = 0;
+@@ -954,6 +999,7 @@
+     {
+         assert_eq!(self.no_gc_count, 0, "Cannot GC inside a no-GC scope!");
+         Box::new(CopyingCollection {
++            evacuated: self.active_space_start..self.bump_ptr(),
+             roots: Some(roots),
+             trace_state,
+             heap: self,
+@@ -961,6 +1007,12 @@
+         })
+     }
+ 
++    fn fill_before_collecting(&mut self) -> bool {
++        let held_back = self.vmctx_data.allocation_end() < self.active_space_end;
++        self.vmctx_data.set_allocation_end(self.active_space_end);
++        held_back
++    }
++
+     unsafe fn vmctx_gc_heap_data(&self) -> NonNull<u8> {
+         NonNull::from(&self.vmctx_data).cast::<u8>()
+     }
+@@ -992,6 +1044,7 @@
+             // Otherwise the memory was grown: try to resize the semi-spaces
+             // accordingly.
+             self.resize_semi_spaces();
++            self.follow_live();
+         }
+ 
+         // Poison the newly-grown region.
+@@ -1022,6 +1075,8 @@
+     trace_state: &'a mut GcStoreTraceState<'b>,
+     heap: &'a mut CopyingHeap,
+     phase: CopyingCollectionPhase,
++    /// warp: what the objects took before the collection
++    evacuated: Range<u32>,
+ }
+ 
+ enum CopyingCollectionPhase {
+@@ -1050,6 +1105,23 @@
+         Ok(())
+     }
+ 
++    /// warp: give the pages the objects were copied out of back to the system, unless they are few: a program that
++    /// collects often by hand soon wants those again.
++    fn release_evacuated(&mut self) -> Result<()> {
++        #[cfg(all(unix, not(miri)))]
++        if self.evacuated.len() > EMPTIED_BYTES_KEPT {
++            let page_size = crate::runtime::vm::host_page_size();
++            let start = (self.evacuated.start as usize).next_multiple_of(page_size);
++            let end = self.evacuated.end as usize / page_size * page_size;
++            let pages = &mut self.heap.heap_slice_mut()[start..end];
++            // Safety: nothing refers to the idle semi-space after a collection, and the heap's memory is not shared
++            unsafe {
++                crate::runtime::vm::sys::vm::release_pages(pages.as_mut_ptr().cast(), pages.len())?;
++            }
++        }
++        Ok(())
++    }
++
+     /// Handle the `ProcessRoots` phase: flip semi-spaces, initialize the
+     /// worklist, forward all roots, then transition to `ProcessWorklist`.
+     fn begin_collection(&mut self) -> Result<GcProgress> {
+@@ -1157,6 +1229,9 @@
+ 
+         self.sweep_extern_refs()?;
+         self.heap.resize_semi_spaces();
++        self.heap.collected_bump_ptr = self.heap.bump_ptr();
++        self.heap.follow_live();
++        self.release_evacuated()?;
+ 
+         debug_assert_eq!(
+             self.heap.active_space_end() - self.heap.active_space_start,
+--- a/wasmtime/src/runtime/vm/gc/gc_runtime.rs
++++ b/wasmtime/src/runtime/vm/gc/gc_runtime.rs
+@@ -376,6 +376,11 @@
+         false
+     }
+ 
++    /// warp: let allocations fill the heap before the next collection; whether that makes room now.
++    fn fill_before_collecting(&mut self) -> bool {
++        false
++    }
++
+     /// Start a new garbage collection process.
+     ///
+     /// The given `roots` are GC roots and should not be collected (nor anything
+--- a/wasmtime/src/runtime/vm/sys/unix/vm.rs
++++ b/wasmtime/src/runtime/vm/sys/unix/vm.rs
+@@ -35,6 +35,30 @@
+     Ok(())
+ }
+ 
++/// warp: gives readable, writable, private and anonymous pages back to the system; they read as zeros afterwards
++pub unsafe fn release_pages(ptr: *mut u8, len: usize) -> io::Result<()> {
++    if len == 0 {
++        return Ok(());
++    }
++    unsafe {
++        cfg_select! {
++            target_os = "linux" => {
++                rustix::mm::madvise(ptr.cast(), len, rustix::mm::Advice::LinuxDontNeed)?;
++            }
++            _ => {
++                // (only a new mapping takes them from a process's footprint on macOS)
++                mmap_anonymous(
++                    ptr.cast(),
++                    len,
++                    ProtFlags::READ | ProtFlags::WRITE,
++                    MapFlags::PRIVATE | super::mmap::MMAP_NORESERVE_FLAG | MapFlags::FIXED,
++                )?;
++            }
++        }
++    }
++    Ok(())
++}
++
+ #[cfg(feature = "pooling-allocator")]
+ pub use libc::iovec;
+ 

@@ -22,13 +22,15 @@ wasmtime = { version = "=50.0.0", default-features = false }
 
 # tests/subtype_display.rs writes its module as text
 [dev-dependencies]
+libc = "0.2"
 wasmtime = { version = "=50.0.0", default-features = false, features = ["wat", "gc", "gc-drc", "cranelift", "runtime"] }
 
 # wasmtime with warp's patches (patches/), unpacked and patched by scripts/wasmtime-c-api.sh: a copying heap grows
 # once two thirds of its active half is live (patches/copying-heap-growth.patch); ref.test and ref.cast test a subtype
 # inline against the store's subtype display (patches/subtype-display.patch, card subtype-inline); ref.func of a defined
 # function is its VMFuncRef's address, filled when the instance is made (patches/vmctx-ref-func.patch, card ref-func-inline);
-# a store can stop collecting, so a full heap stops its run (patches/collecting-switch.patch)
+# a heap collects once the new objects outgrow those it keeps, and gives emptied pages back
+# (patches/heap-follows-live.patch); a store can stop collecting, so a full heap stops its run (patches/collecting-switch.patch)
 [patch.crates-io]
 wasmtime = { path = "patched/wasmtime" }
 wasmtime-environ = { path = "patched/wasmtime-environ" }
